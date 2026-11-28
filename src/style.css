@@ -433,8 +433,15 @@ button.icon-btn.muted {
   min-width: 0;
 }
 
-.peer-item.self {
-  border-color: var(--border-strong);
+.peer-item.self > .badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  min-width: 44px;
+  padding: 0 8px;
+  color: var(--fg-muted);
+  flex-shrink: 0;
 }
 
 .peer-item button {
