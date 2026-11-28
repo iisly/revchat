@@ -394,6 +394,7 @@ class RevChatApp {
     const nickInput = this.root.querySelector('#input-nick') as HTMLInputElement | null;
     if (nickInput) nickInput.value = val;
     this.updateCallDockDOM();
+    this.updatePeersDOM();
     if (this.mobileDrawerOpen) {
       this.showToast(`Nickname: ${val}`);
     }
@@ -576,6 +577,7 @@ class RevChatApp {
         this.localCallMuted = muted;
         this.isScreenShare = isScreenShare;
         this.updateCallDockDOM();
+        this.updatePeersDOM();
       },
     });
 
@@ -912,10 +914,13 @@ class RevChatApp {
               <span class="brand-name">revchat</span>
             </a>
             <div class="sidebar-header-right">
-              <span class="sig-status" title="Network status">
-                <span class="status-dot ${this.signalingState.status}" id="sig-dot"></span>
-                <span id="sig-label">${this.getSignalingBadgeText()}</span>
-              </span>
+              <span
+                class="status-dot ${this.signalingState.status}"
+                id="sig-dot"
+                role="status"
+                title="${escapeAttr(this.getSignalingStatusTitle())}"
+                aria-label="${escapeAttr(this.getSignalingStatusTitle())}"
+              ></span>
               <button type="button" class="small icon-btn mobile-only" id="btn-close-drawer" title="Close menu" aria-label="Close menu">${iconClose(18)}</button>
             </div>
           </div>
@@ -949,7 +954,7 @@ class RevChatApp {
           <!-- Room Members List -->
           <div class="side-section side-members">
             <div class="sec-title">
-              <span>Members (<span id="peer-count-side">${this.peers.length}</span>)</span>
+              <span>Members (<span id="peer-count-side">${this.peers.length + 1}</span>)</span>
             </div>
             <div class="peer-list" id="peer-list-container">
               ${this.renderPeersListHtml()}
@@ -982,7 +987,7 @@ class RevChatApp {
             <div class="topbar-left">
               <button type="button" class="small icon-btn mobile-only" id="btn-open-drawer" title="Open menu" aria-label="Open menu">${iconMenu(18)}</button>
               <span class="room-badge" id="topbar-room-title">#${escapeHtml(this.roomId)}</span>
-              <span class="badge ${this.peers.length > 0 ? 'ok' : ''}" id="topbar-peer-badge">${this.peers.length} online</span>
+              <span class="badge ${this.peers.length > 0 ? 'ok' : ''}" id="topbar-peer-badge">${this.peers.length + 1} online</span>
             </div>
             <div class="topbar-actions">
               <button type="button" class="small primary icon-btn" id="btn-topbar-invite" title="Invite to room" aria-label="Invite to room">${iconShare(18)}</button>
@@ -1074,11 +1079,20 @@ class RevChatApp {
   }
 
   private renderPeersListHtml(): string {
+    const selfRow = `
+      <div class="peer-item self" title="You">
+        <span class="peer-name">
+          ${escapeHtml(this.profile.nickname)}${this.localCallStream ? ' <span class="badge ok">CALL</span>' : ''}
+        </span>
+        <span class="badge">YOU</span>
+      </div>
+    `;
+
     if (this.peers.length === 0) {
-      return `<div class="peer-empty">No peers connected yet.</div>`;
+      return `${selfRow}<div class="peer-empty">No other peers connected yet.</div>`;
     }
 
-    return this.peers
+    const peerRows = this.peers
       .map((p) => {
         const transportLabel = p.transport === 'local-broadcast' ? 'LOCAL' : 'WEBRTC';
         const rttLabel = p.rttMs !== null ? `${p.rttMs}ms` : '...';
@@ -1101,6 +1115,8 @@ class RevChatApp {
         `;
       })
       .join('');
+
+    return `${selfRow}${peerRows}`;
   }
 
   private renderContextBannerHtml(): string {
@@ -1133,17 +1149,20 @@ class RevChatApp {
     return `<span><b>${names}</b> is typing...</span>`;
   }
 
-  private getSignalingBadgeText(): string {
-    if (this.signalingState.status === 'ready') return 'ONLINE';
-    if (this.signalingState.status === 'initializing') return 'CONNECTING...';
-    return 'LOCAL';
+  private getSignalingStatusTitle(): string {
+    if (this.signalingState.status === 'ready') return 'Network: Online';
+    if (this.signalingState.status === 'initializing') return 'Network: Connecting...';
+    return 'Network: Local only';
   }
 
   private updateStatusDOM(): void {
     const dot = this.root.querySelector('#sig-dot');
-    if (dot) dot.className = `status-dot ${this.signalingState.status}`;
-    const label = this.root.querySelector('#sig-label');
-    if (label) label.textContent = this.getSignalingBadgeText();
+    if (dot) {
+      const label = this.getSignalingStatusTitle();
+      dot.className = `status-dot ${this.signalingState.status}`;
+      dot.setAttribute('title', label);
+      dot.setAttribute('aria-label', label);
+    }
   }
 
   private updatePeersDOM(): void {
@@ -1155,12 +1174,13 @@ class RevChatApp {
         this.lastPeersListHtml = nextHtml;
       }
     }
+    const memberCount = this.peers.length + 1;
     const sideCount = this.root.querySelector('#peer-count-side');
-    if (sideCount) sideCount.textContent = String(this.peers.length);
+    if (sideCount) sideCount.textContent = String(memberCount);
     const topBadge = this.root.querySelector('#topbar-peer-badge');
     if (topBadge) {
       topBadge.className = `badge ${this.peers.length > 0 ? 'ok' : ''}`;
-      topBadge.textContent = `${this.peers.length} online`;
+      topBadge.textContent = `${memberCount} online`;
     }
   }
 

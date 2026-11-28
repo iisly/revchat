@@ -183,31 +183,8 @@ body {
 .sidebar-header-right {
   display: flex;
   align-items: center;
-  gap: 6px;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.sig-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  font-size: var(--text-xs);
-  font-weight: 600;
-  color: var(--fg-muted);
-  padding: 2px 6px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg);
-}
-
-.sig-status > span:last-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .modal-brand-title {
@@ -251,8 +228,8 @@ body {
 }
 
 .status-dot {
-  width: 8px;
-  height: 8px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
   display: inline-block;
   flex-shrink: 0;
@@ -446,6 +423,7 @@ button.icon-btn.muted {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  min-height: 38px;
   padding: 4px 7px;
   background: var(--bg);
   border: 1px solid var(--border);
@@ -453,6 +431,10 @@ button.icon-btn.muted {
   font-family: var(--font-mono);
   font-size: var(--text-sm);
   min-width: 0;
+}
+
+.peer-item.self {
+  border-color: var(--border-strong);
 }
 
 .peer-item button {
