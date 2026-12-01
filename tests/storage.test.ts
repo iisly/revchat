@@ -35,7 +35,7 @@ describe('storage & URL routing module', () => {
     expect(parseRoomFromUrl('https://iisly.github.io/revchat/')).toBe('LOBBY');
   });
 
-  it('reuses clientId on reload but issues a fresh clientId on new/duplicated tabs', () => {
+  it('issues a fresh clientId on every load while preserving preferences and never touching localStorage', () => {
     const sMap = new Map<string, string>();
     const lMap = new Map<string, string>([['stale', 'value']]);
     (globalThis as any).sessionStorage = {
@@ -53,18 +53,21 @@ describe('storage & URL routing module', () => {
     expect(p1.nickname).toBe(p1.clientId.toUpperCase());
     expect(p1.nickname).toMatch(/^[2-9A-HJ-NP-Z]{6}$/);
     expect(p1.fontSize).toBe(16);
-    p1.nickname = 'CustomNick';
-    p1.soundMuted = true;
-    saveSessionProfile(p1);
 
-    // Simulated reload: preserves same clientId + preferences
-    const navSpy = vi
-      .spyOn(performance, 'getEntriesByType')
-      .mockReturnValue([{ type: 'reload' } as any]);
-    const reloaded = createSessionProfile();
-    expect(reloaded.clientId).toBe(p1.clientId);
-    expect(reloaded.nickname).toBe('CustomNick');
-    expect(reloaded.soundMuted).toBe(true);
+    // Next load with auto-generated nickname issues new clientId and matching new auto-nick
+    const p2 = createSessionProfile();
+    expect(p2.clientId).not.toBe(p1.clientId);
+    expect(p2.nickname).toBe(p2.clientId.toUpperCase());
+
+    // Custom nickname and preferences persist across loads while clientId stays fresh
+    p2.nickname = 'CustomNick';
+    p2.soundMuted = true;
+    saveSessionProfile(p2);
+
+    const p3 = createSessionProfile();
+    expect(p3.clientId).not.toBe(p2.clientId);
+    expect(p3.nickname).toBe('CustomNick');
+    expect(p3.soundMuted).toBe(true);
 
     // Out-of-range fontSize clamps cleanly to MAX_FONT_SIZE (22px)
     const storedKey = Array.from(sMap.keys())[0];
@@ -72,13 +75,7 @@ describe('storage & URL routing module', () => {
     modified.fontSize = 99;
     sMap.set(storedKey, JSON.stringify(modified));
     const clamped = createSessionProfile();
+    expect(clamped.clientId).not.toBe(p3.clientId);
     expect(clamped.fontSize).toBe(22);
-
-    // Simulated duplicated/new tab navigation: issues distinct clientId so tabs don't collide
-    navSpy.mockReturnValue([{ type: 'navigate' } as any]);
-    const dupTab = createSessionProfile();
-    expect(dupTab.clientId).not.toBe(p1.clientId);
-    expect(dupTab.nickname).toBe('CustomNick');
-    expect(dupTab.soundMuted).toBe(true);
   });
 });

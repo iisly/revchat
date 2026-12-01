@@ -1,5 +1,3 @@
-export type ConnectionTransport = 'trystero-mesh' | 'local-broadcast';
-
 export type MediaKind = 'image' | 'video' | 'audio' | 'file';
 
 export interface MediaAttachment {
@@ -16,16 +14,11 @@ export interface MediaAttachment {
 export interface PeerInfo {
   peerId: string;
   nickname: string;
-  transport: ConnectionTransport;
-  rttMs: number | null;
-  signPubKey?: string;
-  ecdhPubKey?: string;
   inCall?: boolean;
   hasVideo?: boolean;
   isScreenShare?: boolean;
   audioMuted?: boolean;
   deafened?: boolean;
-  lastSeenAt: number;
 }
 
 export interface ChatMessage {
@@ -55,8 +48,6 @@ export type PacketType =
   | 'CHAT_MSG'
   | 'CHAT_ACK'
   | 'TYPING'
-  | 'PING'
-  | 'PONG'
   | 'NICK_CHANGE'
   | 'LEAVE'
   | 'REACTION'
@@ -72,8 +63,6 @@ export interface P2PPacket {
   senderName: string;
   timestamp: number;
   payload: any;
-  sig?: string;
-  enc?: boolean;
 }
 
 export interface UserProfile {

@@ -354,7 +354,6 @@ class RevChatApp {
     const next = target || (current === 'dark' ? 'light' : 'dark');
     this.profile.theme = next;
     this.applyTheme(true);
-    this.engine?.updateProfile(this.profile);
     this.syncThemeButtonDOM();
     if (showBanner) {
       this.showToast(`Theme switched to ${next.toUpperCase()}`);
@@ -403,9 +402,8 @@ class RevChatApp {
 
   private getMessageRenderContext(): MessageRenderContext {
     return {
-      myPeerId: this.engine ? this.engine.getMyPeerId() : `revchat-p-${this.profile.clientId}`,
+      myPeerId: this.engine ? this.engine.getMyPeerId() : this.profile.clientId,
       myNickname: this.profile.nickname,
-      myClientId: this.profile.clientId,
       roomId: this.roomId,
       searchQuery: this.searchQuery,
     };
@@ -476,13 +474,6 @@ class RevChatApp {
           } else {
             this.rerenderSingleMessageRow(messageId);
           }
-        }
-      },
-      onMessageFailed: (messageId) => {
-        const target = this.messageMap.get(messageId);
-        if (target && target.ackedBy.length === 0) {
-          target.deliveryState = 'failed';
-          this.rerenderSingleMessageRow(messageId);
         }
       },
       onMessageReaction: (messageId, emoji, actorId) => {
@@ -677,7 +668,6 @@ class RevChatApp {
     const parts = text.split(/\s+/);
     const cmd = parts[0].toLowerCase();
     const argStr = parts.slice(1).join(' ').trim();
-    const nick = this.profile.nickname;
 
     switch (cmd) {
       case '/help': {
@@ -721,31 +711,31 @@ class RevChatApp {
         return true;
       }
       case '/coin': {
-        const res = runCoinFlip(nick, argStr);
+        const res = runCoinFlip(argStr);
         if (res.error) this.showToast(res.error);
         else if (res.text) this.dispatchUserChat(res.text);
         return true;
       }
       case '/roll': {
-        const res = runDiceRoll(nick, argStr);
+        const res = runDiceRoll(argStr);
         if (res.error) this.showToast(res.error);
         else if (res.text) this.dispatchUserChat(res.text);
         return true;
       }
       case '/pick': {
-        const res = runPick(nick, argStr);
+        const res = runPick(argStr);
         if (res.error) this.showToast(res.error);
         else if (res.text) this.dispatchUserChat(res.text);
         return true;
       }
       case '/rps': {
-        const res = runRps(nick, argStr);
+        const res = runRps(argStr);
         if (res.error) this.showToast(res.error);
         else if (res.text) this.dispatchUserChat(res.text);
         return true;
       }
       case '/8ball': {
-        const res = runEightBall(nick, argStr);
+        const res = runEightBall(argStr);
         if (res.error) this.showToast(res.error);
         else if (res.text) this.dispatchUserChat(res.text);
         return true;
@@ -768,10 +758,9 @@ class RevChatApp {
     this.engine.sendTyping(false);
     this.updateContextBannerDOM();
 
-    void this.engine.sendChatMessage(text, reply, whisper).then((msg) => {
-      this.pushMessageToMemory(msg, false);
-      this.scrollToBottom();
-    });
+    const msg = this.engine.sendChatMessage(text, reply, whisper);
+    this.pushMessageToMemory(msg, false);
+    this.scrollToBottom();
   }
 
   private async handleSelectedFiles(fileList: FileList | File[]): Promise<void> {
@@ -1094,13 +1083,10 @@ class RevChatApp {
 
     const peerRows = this.peers
       .map((p) => {
-        const transportLabel = p.transport === 'local-broadcast' ? 'LOCAL' : 'WEBRTC';
-        const rttLabel = p.rttMs !== null ? `${p.rttMs}ms` : '...';
         const isWhispering = this.whisperTarget?.peerId === p.peerId;
-        const metaTooltip = `${transportLabel} • ${rttLabel}`;
 
         return `
-          <div class="peer-item" title="${escapeAttr(metaTooltip)}">
+          <div class="peer-item">
             <span class="peer-name">
               ${escapeHtml(p.nickname)}${p.inCall ? ' <span class="badge ok">CALL</span>' : ''}
             </span>
@@ -1152,7 +1138,7 @@ class RevChatApp {
   private getSignalingStatusTitle(): string {
     if (this.signalingState.status === 'ready') return 'Network: Online';
     if (this.signalingState.status === 'initializing') return 'Network: Connecting...';
-    return 'Network: Local only';
+    return 'Network: Offline';
   }
 
   private updateStatusDOM(): void {
@@ -1898,18 +1884,6 @@ class RevChatApp {
         return;
       }
 
-      const retryBtn = targetEl.closest('[data-retry-id]');
-      if (retryBtn) {
-        const id = retryBtn.getAttribute('data-retry-id') || '';
-        const target = this.messageMap.get(id);
-        if (target) {
-          target.deliveryState = 'sent';
-          this.rerenderSingleMessageRow(id);
-          void this.engine.retryChatMessage(target);
-        }
-        return;
-      }
-
       const deleteBtn = targetEl.closest('[data-delete-id]');
       if (deleteBtn) {
         clearOpenToolbars();
@@ -1925,7 +1899,7 @@ class RevChatApp {
           if (idx >= 0 && this.messages[idx + 1]) {
             this.rerenderSingleMessageRow(this.messages[idx + 1].id);
           }
-          void this.engine.deleteMessage(id);
+          this.engine.deleteMessage(id);
         }
         return;
       }
@@ -1953,7 +1927,7 @@ class RevChatApp {
           const slot = stream.querySelector(`[data-react-slot="${id}"]`);
           if (slot) slot.innerHTML = '';
           this.applyReactionLocally(id, emoji, this.engine.getMyPeerId());
-          void this.engine.sendReaction(id, emoji);
+          this.engine.sendReaction(id, emoji);
         }
         return;
       }

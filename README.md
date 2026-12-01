@@ -11,15 +11,15 @@ Minimal, ephemeral P2P web chat.
 
 ## Features
 
-- **Hostless P2P Mesh**: Connects peers directly via WebRTC (`trystero` over multi-relay Nostr signaling + same-browser `BroadcastChannel` fallback) — no central chat server, no database, and zero server logs.
-- **End-to-End Encryption & Signing**: Negotiates per-session WebCrypto ECDH keys, encrypts direct/room traffic with AES-256-GCM, and signs outgoing packets with ECDSA.
+- **Hostless P2P Mesh**: Connects peers directly via WebRTC (`trystero` over multi-relay Nostr signaling) — no central chat server, no database, and zero server logs.
+- **Encrypted Peer-to-Peer Transport**: All chat messages, files, and media streams travel directly between peers over WebRTC's built-in DTLS/SRTP encryption.
 - **Instant Room Join**: Enter `#LOBBY`, type any shared room code, or generate a `RANDOM` room code and share the URL hash link (`#room=...`) or scannable QR code via **INVITE**.
 - **P2P Media & Voice Notes**: Send files, auto-compressed images, videos, and recorded voice notes up to 25 MB with progress tracking and cancellation. Open `.pdf` and `.txt` attachments directly in-browser with UTF-8/CP949 charset auto-detection.
 - **WebRTC Room Calls**: Built-in audio/video calls, camera toggle/flip, screen sharing, theater/fullscreen view, volume control, and a persistent remote audio pool.
 
 ## How It Works
 
-- **Signaling vs. Data**: Public Nostr relays only broker encrypted WebRTC SDP offers/answers and ICE candidates to establish peer connections. Once connected, all chat messages, calls, and files flow directly peer-to-peer over WebRTC DataChannels/MediaStreams (or `BroadcastChannel` across tabs in the same browser).
+- **Signaling vs. Data**: Public Nostr relays only broker WebRTC SDP offers/answers and ICE candidates to establish peer connections. Once connected, all chat messages, calls, and files flow directly peer-to-peer over WebRTC DataChannels and MediaStreams.
 - **Ephemeral by Design**: Rooms and messages live only in active browser memory. Closing the last tab leaves nothing behind on any server.
 - **Hardened Client**: Enforces a strict Content Security Policy (`index.html`) and sanitizes incoming packets, filenames, URLs, and Markdown DOM output before rendering.
 
@@ -30,6 +30,6 @@ Requires **Node.js >= 22.14.0**.
 ```bash
 npm install
 npm run dev      # Start local Vite dev server
-npm test         # Run Vitest unit & crypto tests
+npm test         # Run Vitest unit tests
 npm run build    # Type-check and build production bundle to dist/
 ```

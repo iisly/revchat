@@ -1316,14 +1316,6 @@ button.danger:hover {
   padding-right: 32px;
 }
 
-.msg-retry-btn {
-  color: var(--err);
-  border: 1px solid var(--err);
-  background: var(--err-bg);
-  padding: 1px 6px;
-  font-size: var(--text-2xs);
-}
-
 .msg-deleted {
   font-style: italic;
   color: var(--fg-muted);

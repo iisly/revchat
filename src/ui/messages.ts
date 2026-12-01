@@ -20,16 +20,12 @@ const GROUP_WINDOW_MS = 180_000;
 export interface MessageRenderContext {
   myPeerId: string;
   myNickname: string;
-  myClientId: string;
   roomId: string;
   searchQuery: string;
 }
 
 function isMessageFromSelf(m: ChatMessage, ctx: MessageRenderContext): boolean {
-  return (
-    m.senderId === ctx.myPeerId ||
-    m.senderId.startsWith(`revchat-p-${ctx.myClientId.toLowerCase()}`)
-  );
+  return m.senderId === ctx.myPeerId;
 }
 
 export function shouldGroupMessages(prev: ChatMessage | undefined, cur: ChatMessage): boolean {
@@ -233,10 +229,8 @@ export function renderSingleMessageHtml(
   const isSelf = isMessageFromSelf(m, ctx);
 
   let statusHtml = '';
-  if (isSelf && !m.deleted) {
-    if (m.deliveryState === 'failed') {
-      statusHtml = `<button type="button" class="msg-action-link msg-retry-btn" data-retry-id="${escapeAttr(m.id)}" title="No peer acknowledged delivery. Click to retry.">RETRY</button>`;
-    } else if (m.ackedBy.length > 0) {
+  if (isSelf && !m.deleted && m.deliveryState !== 'failed') {
+    if (m.ackedBy.length > 0) {
       statusHtml = `<span class="msg-ack" data-ack-id="${escapeAttr(m.id)}">✓✓ ${m.ackedBy.length}</span>`;
     } else {
       statusHtml = `<span class="msg-ack" data-ack-id="${escapeAttr(m.id)}">✓</span>`;

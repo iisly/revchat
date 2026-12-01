@@ -43,7 +43,7 @@ export const ASCII_EMOTE_LIST: AsciiEmoteItem[] = [
   { cmd: '/fight', emote: "(ง'̀-'́)ง", label: 'Fight' },
   { cmd: '/cry', emote: '(ಥ﹏ಥ)', label: 'Cry' },
   { cmd: '/love', emote: '(｡♥‿♥｡)', label: 'Love' },
-  { cmd: '/dance', emote: '♪┏(・o･)┛♪', label: 'Dance' },
+  { cmd: '/dance', emote: '♪┏(・o・)┛♪', label: 'Dance' },
 ];
 
 const ASCII_EMOTES: Record<string, string> = Object.fromEntries(
@@ -151,7 +151,7 @@ interface GameCommandResult {
   error?: string;
 }
 
-export function runCoinFlip(_nick: string, argStr = ''): GameCommandResult {
+export function runCoinFlip(argStr = ''): GameCommandResult {
   if (argStr.trim()) {
     return { error: 'Usage: /coin' };
   }
@@ -159,7 +159,7 @@ export function runCoinFlip(_nick: string, argStr = ''): GameCommandResult {
   return { text: `🪙 COIN · ${side}` };
 }
 
-export function runDiceRoll(_nick: string, argStr = ''): GameCommandResult {
+export function runDiceRoll(argStr = ''): GameCommandResult {
   let max = 6;
   const trimmed = argStr.trim();
   if (trimmed) {
@@ -173,7 +173,7 @@ export function runDiceRoll(_nick: string, argStr = ''): GameCommandResult {
   return { text: `🎲 DICE 1-${max} · ${val}` };
 }
 
-export function runPick(_nick: string, argStr: string): GameCommandResult {
+export function runPick(argStr: string): GameCommandResult {
   const clean = argStr.trim();
   if (!clean) {
     return { error: 'Usage: /pick option1, option2, ...' };
@@ -188,7 +188,7 @@ export function runPick(_nick: string, argStr: string): GameCommandResult {
   return { text: `🎯 PICK · ${chosen} (${items.join(', ')})` };
 }
 
-export function runRps(_nick: string, argStr = ''): GameCommandResult {
+export function runRps(argStr = ''): GameCommandResult {
   const hands = ['✊ ROCK', '✋ PAPER', '✌️ SCISSORS'];
   const trimmed = argStr.trim();
   if (!trimmed) {
@@ -206,7 +206,7 @@ export function runRps(_nick: string, argStr = ''): GameCommandResult {
   return { text: pick };
 }
 
-export function runEightBall(_nick: string, argStr: string): GameCommandResult {
+export function runEightBall(argStr: string): GameCommandResult {
   const q = argStr.trim();
   if (!q) {
     return { error: 'Usage: /8ball <question>' };

@@ -17,6 +17,7 @@ import {
 describe('commands module', () => {
   it('expands @me and inline ASCII emotes accurately', () => {
     expect(expandInlineTokens('@me says /shrug', 'Alice')).toBe('@Alice says ¯\\_(ツ)_/¯');
+    expect(expandInlineTokens('/dance', 'Alice')).toBe('♪┏(・o・)┛♪');
     expect(expandInlineTokens('email@me.com stays untouched', 'Alice')).toBe(
       'email@me.com stays untouched'
     );
@@ -58,26 +59,26 @@ describe('commands module', () => {
   });
 
   it('executes original mini-games faithfully', () => {
-    expect(runCoinFlip('Bob').text).toMatch(/^🪙 COIN · (HEADS|TAILS)$/);
-    expect(runCoinFlip('Bob', 'extra').error).toBe('Usage: /coin');
+    expect(runCoinFlip().text).toMatch(/^🪙 COIN · (HEADS|TAILS)$/);
+    expect(runCoinFlip('extra').error).toBe('Usage: /coin');
 
-    expect(runDiceRoll('Bob').text).toMatch(/^🎲 DICE 1-6 · [1-6]$/);
-    expect(runDiceRoll('Bob', '10').text).toMatch(/^🎲 DICE 1-10 · \d+$/);
-    expect(runDiceRoll('Bob', '100').text).toMatch(/^🎲 DICE 1-100 · \d+$/);
-    expect(runDiceRoll('Bob', '1').error).toBe('Usage: /roll [max]');
-    expect(runDiceRoll('Bob', 'abc').error).toBe('Usage: /roll [max]');
+    expect(runDiceRoll().text).toMatch(/^🎲 DICE 1-6 · [1-6]$/);
+    expect(runDiceRoll('10').text).toMatch(/^🎲 DICE 1-10 · \d+$/);
+    expect(runDiceRoll('100').text).toMatch(/^🎲 DICE 1-100 · \d+$/);
+    expect(runDiceRoll('1').error).toBe('Usage: /roll [max]');
+    expect(runDiceRoll('abc').error).toBe('Usage: /roll [max]');
 
-    expect(runPick('Bob', 'onlyone').error).toBe('Usage: /pick option1, option2, ...');
-    const pickRes = runPick('Bob', 'ice cream, fried chicken');
+    expect(runPick('onlyone').error).toBe('Usage: /pick option1, option2, ...');
+    const pickRes = runPick('ice cream, fried chicken');
     expect(pickRes.text).toMatch(/^🎯 PICK · (ice cream|fried chicken) \(ice cream, fried chicken\)$/);
 
-    expect(runRps('Bob').text).toMatch(/^🎲 RPS · (✊ ROCK|✋ PAPER|✌️ SCISSORS)$/);
-    expect(runRps('Bob', 'r').text).toBe('✊ RPS · ROCK');
-    expect(runRps('Bob', 'paper').text).toBe('✋ RPS · PAPER');
-    expect(runRps('Bob', 'invalid').error).toBe('Usage: /rps [r|p|s]');
+    expect(runRps().text).toMatch(/^🎲 RPS · (✊ ROCK|✋ PAPER|✌️ SCISSORS)$/);
+    expect(runRps('r').text).toBe('✊ RPS · ROCK');
+    expect(runRps('paper').text).toBe('✋ RPS · PAPER');
+    expect(runRps('invalid').error).toBe('Usage: /rps [r|p|s]');
 
-    expect(runEightBall('Bob', '').error).toBe('Usage: /8ball <question>');
-    expect(runEightBall('Bob', 'Will it work?').text).toMatch(/^🎱 8-BALL · Will it work\? → .+/);
+    expect(runEightBall('').error).toBe('Usage: /8ball <question>');
+    expect(runEightBall('Will it work?').text).toMatch(/^🎱 8-BALL · Will it work\? → .+/);
   });
 
   it('parses and clamps numeric text sizes consistently', () => {

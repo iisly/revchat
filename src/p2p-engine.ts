@@ -1,17 +1,5 @@
 import { joinRoom } from 'trystero';
 import type { MessageAction, Room } from 'trystero';
-import {
-  SessionIdentity,
-  decryptBytes,
-  decryptJson,
-  derivePairwiseAesKey,
-  encryptBytes,
-  encryptJson,
-  generateSessionIdentity,
-  signText,
-  verifyText,
-} from './crypto';
-import { MessageOutbox } from './outbox';
 import { resolveTextBlobMime } from './media';
 import {
   MAX_MEDIA_BYTES,
@@ -19,6 +7,7 @@ import {
   MAX_NICKNAME_LENGTH,
   MAX_PEERS_IN_ROOM,
   PeerRateLimiter,
+  RATE_LIMITED_PACKET_TYPES,
   isAllowedReaction,
   sanitizeFilename,
   sanitizeId,
@@ -33,7 +22,6 @@ import {
 } from './storage';
 import {
   ChatMessage,
-  ConnectionTransport,
   MediaKind,
   P2PPacket,
   PeerInfo,
@@ -43,11 +31,7 @@ import {
 } from './types';
 
 const APP_ID = 'revchat-p2p-v2';
-const PEER_PREFIX = 'revchat-p-';
 const SEEN_PACKET_LIMIT = 4000;
-const PING_INTERVAL_MS = 5000;
-const PEER_TIMEOUT_MS = 20000;
-const OUTBOX_TTL_MS = 20000;
 const TYPING_SAFETY_TIMEOUT_MS = 4000;
 const NAT_WARN_GRACE_MS = 4000;
 
@@ -63,7 +47,6 @@ export interface P2PEngineCallbacks {
   onPeersChange: (peers: PeerInfo[]) => void;
   onChatMessage: (msg: ChatMessage) => void;
   onMessageAck: (messageId: string, ackPeerId: string) => void;
-  onMessageFailed: (messageId: string) => void;
   onMessageReaction: (messageId: string, emoji: string, actorId: string) => void;
   onMessageDeleted: (messageId: string, senderId: string) => void;
   onMediaProgress: (transferId: string, pct: number, phase: 'sending' | 'receiving') => void;
@@ -90,10 +73,7 @@ interface ActiveMediaMeta {
   targetPeerId?: string;
   targetPeerName?: string;
   replyTo?: ChatMessage['replyTo'];
-  senderLogicalId: string;
   senderName: string;
-  encrypted: boolean;
-  sig?: string;
 }
 
 export class P2PEngine {
@@ -102,19 +82,14 @@ export class P2PEngine {
   private roomId: string;
 
   private myPeerId: string;
-  private identity: SessionIdentity | null = null;
-  private identityReadyP: Promise<SessionIdentity | null>;
+  private myTrysteroId = '';
 
   private room: Room | null = null;
   private pktAction: MessageAction<P2PPacket> | null = null;
   private mediaAction: MessageAction<ArrayBuffer> | null = null;
   private roomUnsubs: Array<() => void> = [];
-  private broadcastChannel: BroadcastChannel | null = null;
 
   private peers = new Map<string, PeerInfo>();
-  private transportToLogical = new Map<string, string>();
-  private logicalToTransport = new Map<string, string>();
-  private pairwiseKeys = new Map<string, CryptoKey>();
   private incomingTransferToMsg = new Map<string, string>();
   private seenTransfers = new Set<string>();
   private activeUploadAborts = new Map<string, AbortController>();
@@ -122,15 +97,12 @@ export class P2PEngine {
   private signalingStatus: SignalingState['status'] = 'initializing';
   private natWarnedThisSession = false;
   private natWarnTimer: number | null = null;
-  private lastDecryptWarnAt = 0;
 
   private seenPackets = new Set<string>();
   private seenPacketQueue: string[] = [];
   private rateLimiter = new PeerRateLimiter();
   private typingMap = new Map<string, { nickname: string; timer: number }>();
-  private outbox = new MessageOutbox();
 
-  private heartbeatTimer: number | null = null;
   private destroyed = false;
 
   // Call media state
@@ -149,14 +121,12 @@ export class P2PEngine {
   private remoteStreamCleanups = new Map<string, () => void>();
   private wakeLockSentinel: any = null;
 
-  private readonly onVisibilityOrOnline = () => {
+  private readonly onVisibilityChange = () => {
     if (this.destroyed) return;
     if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
       if (this.localCallStream) {
         void this.acquireWakeLock();
       }
-      this.sendHelloPacket();
-      this.flushOutboxToAll();
     }
   };
 
@@ -168,21 +138,17 @@ export class P2PEngine {
     this.profile = { ...profile };
     this.roomId = normalizeRoomId(initialRoomId);
     this.callbacks = callbacks;
-    this.myPeerId = `${PEER_PREFIX}${sanitizeId(profile.clientId).toLowerCase()}`;
-    this.identityReadyP = generateSessionIdentity().catch(() => null);
+    this.myPeerId = sanitizeId(profile.clientId).toLowerCase();
   }
 
   public async start(): Promise<void> {
-    this.identity = await this.identityReadyP;
     if (this.destroyed) return;
 
     await this.joinActiveRoom();
+    if (this.destroyed) return;
 
-    this.heartbeatTimer = window.setInterval(() => this.onHeartbeatTick(), PING_INTERVAL_MS);
-
-    if (typeof window !== 'undefined') {
-      window.addEventListener('online', this.onVisibilityOrOnline);
-      document.addEventListener('visibilitychange', this.onVisibilityOrOnline);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.onVisibilityChange);
     }
     this.emitSignalingState();
   }
@@ -194,10 +160,6 @@ export class P2PEngine {
     this.broadcastLeaveSync();
 
     this.clearNatWarnTimer();
-    if (this.heartbeatTimer !== null) {
-      clearInterval(this.heartbeatTimer);
-      this.heartbeatTimer = null;
-    }
     this.clearAllTyping();
 
     for (const ctrl of this.activeUploadAborts.values()) {
@@ -205,9 +167,8 @@ export class P2PEngine {
     }
     this.activeUploadAborts.clear();
 
-    if (typeof window !== 'undefined') {
-      window.removeEventListener('online', this.onVisibilityOrOnline);
-      document.removeEventListener('visibilitychange', this.onVisibilityOrOnline);
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.onVisibilityChange);
     }
 
     void this.teardownRoom();
@@ -227,12 +188,7 @@ export class P2PEngine {
       if (oldNick !== safeNick) {
         this.callbacks.onSystemLog(`${oldNick} is now known as ${safeNick}`);
       }
-      void this.signDataString(`NICK:${this.myPeerId}:${safeNick}`).then((sig) => {
-        if (this.destroyed) return;
-        const packet = this.createBasePacket('NICK_CHANGE', { nickname: safeNick });
-        packet.sig = sig;
-        this.sendRawBroadcast(packet);
-      });
+      this.sendPacketAll('NICK_CHANGE', { nickname: safeNick });
     }
   }
 
@@ -249,16 +205,13 @@ export class P2PEngine {
     await this.teardownRoom();
 
     this.natWarnedThisSession = false;
+    this.myTrysteroId = '';
     this.roomId = normalized;
     this.remoteStreams.clear();
     this.peers.clear();
-    this.transportToLogical.clear();
-    this.logicalToTransport.clear();
-    this.pairwiseKeys.clear();
     this.incomingTransferToMsg.clear();
     this.seenTransfers.clear();
     this.clearAllTyping();
-    this.outbox.clear();
 
     this.emitPeersChange();
     this.emitTypingChange();
@@ -299,15 +252,6 @@ export class P2PEngine {
     this.pktAction = null;
     this.mediaAction = null;
 
-    if (this.broadcastChannel) {
-      try {
-        this.broadcastChannel.close();
-      } catch {
-        // ignore
-      }
-      this.broadcastChannel = null;
-    }
-
     if (this.room) {
       const old = this.room;
       this.room = null;
@@ -319,62 +263,15 @@ export class P2PEngine {
     }
   }
 
-  private bindOrVerifyTransportPeer(
-    transportPeerId: string | undefined,
-    logicalId: string
-  ): boolean {
-    if (!transportPeerId) return true;
-    const boundLogical = this.transportToLogical.get(transportPeerId);
-    if (boundLogical && boundLogical !== logicalId) {
-      return false;
-    }
-    const boundTransport = this.logicalToTransport.get(logicalId);
-    if (boundTransport && boundTransport !== transportPeerId) {
-      const activePeers = this.room ? this.room.getPeers() : {};
-      if (boundTransport in activePeers) {
-        return false;
-      }
-      this.transportToLogical.delete(boundTransport);
-      this.pairwiseKeys.delete(logicalId);
-    }
-    this.transportToLogical.set(transportPeerId, logicalId);
-    this.logicalToTransport.set(logicalId, transportPeerId);
-    if (transportPeerId !== logicalId) {
-      const earlyStream = this.remoteStreams.get(transportPeerId);
-      if (earlyStream) {
-        this.remoteStreams.delete(transportPeerId);
-        const peerNick = this.peers.get(logicalId)?.nickname;
-        earlyStream.peerId = logicalId;
-        if (peerNick) earlyStream.nickname = peerNick;
-        this.remoteStreams.set(logicalId, earlyStream);
-        const earlyCleanup = this.remoteStreamCleanups.get(transportPeerId);
-        if (earlyCleanup) {
-          this.remoteStreamCleanups.delete(transportPeerId);
-          this.remoteStreamCleanups.set(logicalId, earlyCleanup);
-        }
-        this.callbacks.onCallStreamsChange(Array.from(this.remoteStreams.values()));
-      }
-    }
-    return true;
-  }
-
-  private removePeerState(logicalId: string): void {
-    const streamCleanup = this.remoteStreamCleanups.get(logicalId);
+  private removePeerState(peerId: string): void {
+    const streamCleanup = this.remoteStreamCleanups.get(peerId);
     if (streamCleanup) {
       streamCleanup();
-      this.remoteStreamCleanups.delete(logicalId);
+      this.remoteStreamCleanups.delete(peerId);
     }
-    this.peers.delete(logicalId);
-    this.pairwiseKeys.delete(logicalId);
-    const tid = this.logicalToTransport.get(logicalId);
-    if (tid) {
-      this.logicalToTransport.delete(logicalId);
-      if (this.transportToLogical.get(tid) === logicalId) {
-        this.transportToLogical.delete(tid);
-      }
-    }
-    this.clearPeerTyping(logicalId);
-    if (this.remoteStreams.delete(logicalId)) {
+    this.peers.delete(peerId);
+    this.clearPeerTyping(peerId);
+    if (this.remoteStreams.delete(peerId)) {
       this.callbacks.onCallStreamsChange(Array.from(this.remoteStreams.values()));
     }
     this.emitPeersChange();
@@ -384,8 +281,6 @@ export class P2PEngine {
     if (this.destroyed) return;
     this.signalingStatus = 'initializing';
     this.emitSignalingState();
-
-    this.initLocalBroadcast(this.roomId);
 
     try {
       const room = joinRoom(
@@ -412,26 +307,26 @@ export class P2PEngine {
       this.roomUnsubs.push(
         pktAction.onMessage((raw, ctx) => {
           const packet = validateIncomingPacket(raw);
-          if (!packet || packet.senderId === this.myPeerId) return;
+          if (!packet) return;
           if (packet.roomId !== this.roomId) return;
-          if (!this.rateLimiter.allow(packet.senderId)) return;
-          if (!this.bindOrVerifyTransportPeer(ctx.peerId, packet.senderId)) return;
+          if (RATE_LIMITED_PACKET_TYPES.has(packet.type) && !this.rateLimiter.allow(ctx.peerId)) {
+            return;
+          }
 
-          void this.handleIncomingPacket(packet, 'trystero-mesh', ctx.peerId);
+          this.handleIncomingPacket(packet, ctx.peerId);
         }),
 
         mediaAction.onReceive((ctx) => {
           if (ctx.byteLength > MAX_MEDIA_BYTES + 131_072) return false;
           const meta = this.parseMediaMeta(ctx.metadata);
           if (!meta) return false;
-          if (meta.senderLogicalId === this.myPeerId) return false;
-          if (meta.targetPeerId && meta.targetPeerId !== this.myPeerId) return false;
-          if (!this.rateLimiter.allow(meta.senderLogicalId)) return false;
-
+          if (meta.targetPeerId && this.myTrysteroId && meta.targetPeerId !== this.myTrysteroId) {
+            return false;
+          }
+          if (!this.rateLimiter.allow(ctx.peerId)) return false;
           if (this.seenTransfers.has(meta.transferId)) return false;
-          if (!this.bindOrVerifyTransportPeer(ctx.peerId, meta.senderLogicalId)) return false;
 
-          this.ensurePlaceholderMediaMessage(meta);
+          this.ensurePlaceholderMediaMessage(meta, ctx.peerId);
           return true;
         }),
 
@@ -444,45 +339,33 @@ export class P2PEngine {
         mediaAction.onMessage((rawBuf, ctx) => {
           const meta = this.parseMediaMeta(ctx.metadata);
           if (!meta) return;
-          if (!this.bindOrVerifyTransportPeer(ctx.peerId, meta.senderLogicalId)) return;
-          void this.handleIncomingMediaBinary(rawBuf, meta, ctx.peerId);
+          this.handleIncomingMediaBinary(rawBuf, meta, ctx.peerId);
         }),
 
-        room.onPeerJoin(({ peerId: transportPeerId }) => {
+        room.onPeerJoin(({ peerId }) => {
           this.clearNatWarnTimer();
-          // Send direct HELLO + any pending outbox messages upon direct WebRTC readiness
-          this.sendHelloPacketToTarget(transportPeerId);
+          this.sendHelloPacketToTarget(peerId);
           if (this.localCallStream) {
             void room.addStream(this.localCallStream, {
-              target: transportPeerId,
+              target: peerId,
               metadata: this.streamMetadata(),
             }).catch(() => {});
           }
         }),
 
-        room.onPeerLeave(({ peerId: transportPeerId }) => {
-          const logicalId = this.transportToLogical.get(transportPeerId);
-          this.transportToLogical.delete(transportPeerId);
-          if (logicalId) {
-            if (this.logicalToTransport.get(logicalId) === transportPeerId) {
-              this.logicalToTransport.delete(logicalId);
-            }
-            const peer = this.peers.get(logicalId);
-            if (peer && peer.transport === 'trystero-mesh') {
-              this.removePeerState(logicalId);
-            }
-          }
+        room.onPeerLeave(({ peerId }) => {
+          this.removePeerState(peerId);
         }),
 
         room.onPeerStream((stream, ctx) => {
-          const logicalId = this.transportToLogical.get(ctx.peerId) || ctx.peerId;
-          const prevCleanup = this.remoteStreamCleanups.get(logicalId);
+          const peerId = ctx.peerId;
+          const prevCleanup = this.remoteStreamCleanups.get(peerId);
           if (prevCleanup) {
             prevCleanup();
-            this.remoteStreamCleanups.delete(logicalId);
+            this.remoteStreamCleanups.delete(peerId);
           }
 
-          const peerInfo = this.peers.get(logicalId);
+          const peerInfo = this.peers.get(peerId);
           const metaObj = ctx.metadata as Record<string, unknown> | undefined;
           const hasVideo =
             typeof metaObj?.hasVideo === 'boolean'
@@ -497,10 +380,10 @@ export class P2PEngine {
             typeof metaObj?.deafened === 'boolean'
               ? metaObj.deafened
               : Boolean(peerInfo?.deafened);
-          const nickname = peerInfo?.nickname || logicalId.slice(-6);
+          const nickname = peerInfo?.nickname || peerId.slice(-6);
 
           const entry: RemoteCallStream = {
-            peerId: logicalId,
+            peerId,
             nickname,
             stream,
             hasVideo,
@@ -508,7 +391,7 @@ export class P2PEngine {
             audioMuted,
             deafened,
           };
-          this.remoteStreams.set(logicalId, entry);
+          this.remoteStreams.set(peerId, entry);
           if (peerInfo) {
             peerInfo.inCall = true;
             peerInfo.hasVideo = hasVideo;
@@ -523,15 +406,14 @@ export class P2PEngine {
           const boundTracks = new Set<MediaStreamTrack>();
 
           const syncTrackState = () => {
-            const currentId = this.transportToLogical.get(ctx.peerId) || logicalId;
-            if (this.remoteStreams.get(currentId)?.stream !== stream) return;
-            const curPeer = this.peers.get(currentId);
+            if (this.remoteStreams.get(peerId)?.stream !== stream) return;
+            const curPeer = this.peers.get(peerId);
             const tracks = stream.getTracks();
             const active = tracks.length > 0 && tracks.some((t) => t.readyState === 'live');
             if (!active) {
-              this.remoteStreamCleanups.get(currentId)?.();
-              this.remoteStreamCleanups.delete(currentId);
-              this.remoteStreams.delete(currentId);
+              this.remoteStreamCleanups.get(peerId)?.();
+              this.remoteStreamCleanups.delete(peerId);
+              this.remoteStreams.delete(peerId);
               if (curPeer) {
                 curPeer.inCall = false;
                 curPeer.hasVideo = false;
@@ -542,7 +424,7 @@ export class P2PEngine {
               }
               this.callbacks.onCallStreamsChange(Array.from(this.remoteStreams.values()));
             } else {
-              const cur = this.remoteStreams.get(currentId);
+              const cur = this.remoteStreams.get(peerId);
               if (cur) {
                 cur.hasVideo = stream.getVideoTracks().some((t) => t.readyState === 'live');
                 if (!cur.hasVideo) cur.isScreenShare = false;
@@ -573,7 +455,7 @@ export class P2PEngine {
             bindTrackEnded(t);
           }
 
-          this.remoteStreamCleanups.set(logicalId, () => {
+          this.remoteStreamCleanups.set(peerId, () => {
             for (const fn of cleanups) {
               fn();
             }
@@ -603,39 +485,15 @@ export class P2PEngine {
       await room.ready;
       if (this.destroyed || this.room !== room) return;
 
+      const self = await room.getSelf();
+      if (this.destroyed || this.room !== room) return;
+      this.myTrysteroId = self.peerId;
+
       this.signalingStatus = 'ready';
       this.emitSignalingState();
-      this.sendHelloPacket();
     } catch {
       this.signalingStatus = 'offline';
       this.emitSignalingState();
-    }
-  }
-
-  private initLocalBroadcast(roomId: string): void {
-    if (typeof BroadcastChannel === 'undefined') return;
-    try {
-      const bc = new BroadcastChannel(`revchat_local_v2_${roomId}`);
-      this.broadcastChannel = bc;
-      bc.onmessage = (ev) => {
-        const raw = ev.data;
-        if (raw && raw.__bcMedia === true) {
-          const meta = this.parseMediaMeta(raw.meta);
-          if (!meta || meta.senderLogicalId === this.myPeerId) return;
-          if (meta.targetPeerId && meta.targetPeerId !== this.myPeerId) return;
-          this.ensurePlaceholderMediaMessage(meta);
-          void this.handleIncomingMediaBinary(raw.bytes, meta, undefined);
-          return;
-        }
-        const packet = validateIncomingPacket(raw);
-        if (!packet || packet.senderId === this.myPeerId) return;
-        if (packet.roomId !== this.roomId) return;
-        if (!this.rateLimiter.allow(packet.senderId)) return;
-        void this.handleIncomingPacket(packet, 'local-broadcast', undefined);
-      };
-      this.sendHelloPacket();
-    } catch {
-      // BroadcastChannel unavailable
     }
   }
 
@@ -659,31 +517,14 @@ export class P2PEngine {
   }
 
   private sendRawBroadcast(packet: P2PPacket): void {
-    if (this.broadcastChannel && packet.roomId === this.roomId) {
-      try {
-        this.broadcastChannel.postMessage(packet);
-      } catch {
-        // ignore
-      }
-    }
     if (this.pktAction) {
       void this.pktAction.send(packet).catch(() => {});
     }
   }
 
-  private sendRawUnicast(packet: P2PPacket, targetLogicalId: string, transportPeerId?: string): void {
-    const targetTid = transportPeerId || this.logicalToTransport.get(targetLogicalId);
-    if (targetTid && this.pktAction) {
-      void this.pktAction.send(packet, { target: targetTid }).catch(() => {});
-      return;
-    }
-    // Local same-browser tab peer fallback
-    if (this.broadcastChannel && packet.roomId === this.roomId) {
-      try {
-        this.broadcastChannel.postMessage(packet);
-      } catch {
-        // ignore
-      }
+  private sendRawUnicast(packet: P2PPacket, targetPeerId: string): void {
+    if (this.pktAction) {
+      void this.pktAction.send(packet, { target: targetPeerId }).catch(() => {});
     }
   }
 
@@ -729,123 +570,64 @@ export class P2PEngine {
   private helloPayload() {
     return {
       nickname: this.profile.nickname,
-      signPubKey: this.identity?.signPubB64,
-      ecdhPubKey: this.identity?.ecdhPubB64,
       ...this.callStatePayload(),
     };
   }
 
-  private sendHelloPacket(): void {
-    this.sendPacketAll('HELLO', this.helloPayload());
-  }
-
-  private sendHelloPacketToTarget(transportPeerId: string): void {
+  private sendHelloPacketToTarget(targetPeerId: string): void {
     const packet = this.createBasePacket('HELLO', this.helloPayload());
-    if (this.pktAction) {
-      void this.pktAction.send(packet, { target: transportPeerId }).catch(() => {});
-    }
+    this.sendRawUnicast(packet, targetPeerId);
   }
 
-  private async signDataString(canonical: string): Promise<string | undefined> {
-    if (!this.identity) return undefined;
-    try {
-      return await signText(this.identity.signKeyPair.privateKey, canonical);
-    } catch {
-      return undefined;
-    }
-  }
-
-  private async handleIncomingPacket(
-    packet: P2PPacket,
-    transport: ConnectionTransport,
-    sourceTransportPeerId?: string
-  ): Promise<void> {
-    if (packet.senderId === this.myPeerId) return;
+  private handleIncomingPacket(packet: P2PPacket, senderPeerId: string): void {
     if (packet.roomId !== this.roomId) return;
     if (this.markPacketSeen(packet.packetId)) return;
 
+    const existed = this.peers.has(senderPeerId);
     if (packet.type !== 'LEAVE') {
       const nickHint =
-        packet.type === 'NICK_CHANGE' && this.peers.has(packet.senderId)
-          ? this.peers.get(packet.senderId)!.nickname
+        packet.type === 'NICK_CHANGE' && existed
+          ? this.peers.get(senderPeerId)!.nickname
           : packet.senderName;
-      await this.upsertPeer(
-        packet.senderId,
+      this.upsertPeer(
+        senderPeerId,
         nickHint,
-        transport,
         packet.type === 'HELLO' ? packet.payload : undefined
       );
     }
 
     switch (packet.type) {
       case 'HELLO': {
-        // Re-advertise our identity back unicast & flush any pending messages meant for this peer
-        const pong = this.createBasePacket('PONG', {
-          targetId: packet.senderId,
-          sentAt: packet.timestamp,
-          ...this.helloPayload(),
-        });
-        this.sendRawUnicast(pong, packet.senderId, sourceTransportPeerId);
-        await this.flushOutboxForPeer(packet.senderId, sourceTransportPeerId);
+        if (!existed) {
+          this.sendHelloPacketToTarget(senderPeerId);
+        }
         break;
       }
 
       case 'CHAT_MSG': {
-        let msgObj = packet.payload?.message ?? packet.payload;
-
-        if (packet.enc && typeof packet.payload?.cipher === 'string') {
-          const pairKey =
-            packet.payload?.dmTarget === this.myPeerId
-              ? this.pairwiseKeys.get(packet.senderId)
-              : undefined;
-          const decrypted = pairKey
-            ? await decryptJson<any>(pairKey, packet.payload.cipher)
-            : null;
-          if (!decrypted) {
-            this.warnDecryptMismatch(
-              'Could not decrypt an incoming encrypted DM (session key mismatch).'
-            );
-            break;
-          }
-          msgObj = decrypted?.message ?? decrypted;
-        }
-
+        const msgObj = packet.payload?.message ?? packet.payload;
         const msg = validateChatMessage(msgObj, this.roomId);
         if (!msg) break;
-        msg.senderId = packet.senderId;
-        if (msg.targetPeerId && msg.targetPeerId !== this.myPeerId && msg.senderId !== this.myPeerId) {
+        msg.senderId = senderPeerId;
+        if (msg.targetPeerId && this.myTrysteroId && msg.targetPeerId !== this.myTrysteroId) {
           break;
         }
 
-        const peerInfo = this.peers.get(packet.senderId);
-        if (peerInfo?.signPubKey) {
-          if (!packet.sig) break;
-          const verified = await verifyText(
-            peerInfo.signPubKey,
-            `MSG:${msg.id}:${msg.senderId}:${msg.timestamp}:${msg.text}`,
-            packet.sig
-          );
-          if (!verified) break;
-        }
-
-        this.clearPeerTyping(packet.senderId);
+        this.clearPeerTyping(senderPeerId);
         this.callbacks.onChatMessage(msg);
 
         // Unicast ACK strictly to sender (no room amplification)
         const ack = this.createBasePacket('CHAT_ACK', {
           messageId: msg.id,
-          ackPeerId: this.myPeerId,
         });
-        this.sendRawUnicast(ack, packet.senderId, sourceTransportPeerId);
+        this.sendRawUnicast(ack, senderPeerId);
         break;
       }
 
       case 'CHAT_ACK': {
         const messageId = sanitizeId(packet.payload?.messageId);
-        const ackPeerId = sanitizeId(packet.payload?.ackPeerId);
-        if (messageId && ackPeerId && ackPeerId === packet.senderId) {
-          this.outbox.acknowledge(messageId, ackPeerId);
-          this.callbacks.onMessageAck(messageId, ackPeerId);
+        if (messageId) {
+          this.callbacks.onMessageAck(messageId, senderPeerId);
         }
         break;
       }
@@ -854,30 +636,14 @@ export class P2PEngine {
         const messageId = sanitizeId(packet.payload?.messageId);
         const emoji = String(packet.payload?.emoji || '');
         if (!messageId || !isAllowedReaction(emoji)) break;
-        const peerInfo = this.peers.get(packet.senderId);
-        if (peerInfo?.signPubKey) {
-          if (!packet.sig) break;
-          const ok = await verifyText(peerInfo.signPubKey, `REACT:${messageId}:${emoji}`, packet.sig);
-          if (!ok) break;
-        }
-        this.callbacks.onMessageReaction(messageId, emoji, packet.senderId);
+        this.callbacks.onMessageReaction(messageId, emoji, senderPeerId);
         break;
       }
 
       case 'DELETE_MSG': {
         const messageId = sanitizeId(packet.payload?.messageId);
         if (!messageId) break;
-        const peerInfo = this.peers.get(packet.senderId);
-        if (peerInfo?.signPubKey) {
-          if (!packet.sig) break;
-          const ok = await verifyText(
-            peerInfo.signPubKey,
-            `DEL:${messageId}:${packet.senderId}`,
-            packet.sig
-          );
-          if (!ok) break;
-        }
-        this.callbacks.onMessageDeleted(messageId, packet.senderId);
+        this.callbacks.onMessageDeleted(messageId, senderPeerId);
         break;
       }
 
@@ -895,7 +661,7 @@ export class P2PEngine {
       }
 
       case 'CALL_STATE': {
-        const peer = this.peers.get(packet.senderId);
+        const peer = this.peers.get(senderPeerId);
         const inCall = Boolean(packet.payload?.inCall);
         const hasVideo = Boolean(packet.payload?.hasVideo);
         const isScreenShare = Boolean(packet.payload?.isScreenShare);
@@ -909,11 +675,11 @@ export class P2PEngine {
           peer.deafened = inCall ? deafened : false;
           this.emitPeersChange();
         }
-        const curStream = this.remoteStreams.get(packet.senderId);
+        const curStream = this.remoteStreams.get(senderPeerId);
         if (!inCall && curStream) {
-          this.remoteStreamCleanups.get(packet.senderId)?.();
-          this.remoteStreamCleanups.delete(packet.senderId);
-          this.remoteStreams.delete(packet.senderId);
+          this.remoteStreamCleanups.get(senderPeerId)?.();
+          this.remoteStreamCleanups.delete(senderPeerId);
+          this.remoteStreams.delete(senderPeerId);
           this.callbacks.onCallStreamsChange(Array.from(this.remoteStreams.values()));
         } else if (inCall && curStream) {
           curStream.hasVideo = hasVideo;
@@ -927,36 +693,9 @@ export class P2PEngine {
 
       case 'TYPING': {
         if (Boolean(packet.payload?.isTyping)) {
-          this.setPeerTyping(packet.senderId, packet.senderName);
+          this.setPeerTyping(senderPeerId, packet.senderName);
         } else {
-          this.clearPeerTyping(packet.senderId);
-        }
-        break;
-      }
-
-      case 'PING': {
-        // Strict unicast PONG back to ping sender only
-        const pong = this.createBasePacket('PONG', {
-          targetId: packet.senderId,
-          sentAt: Number(packet.payload?.sentAt) || packet.timestamp,
-        });
-        this.sendRawUnicast(pong, packet.senderId, sourceTransportPeerId);
-        break;
-      }
-
-      case 'PONG': {
-        if (packet.payload?.signPubKey || packet.payload?.ecdhPubKey) {
-          await this.upsertPeer(packet.senderId, packet.senderName, transport, packet.payload);
-        }
-        const sentAt = Number(packet.payload?.sentAt);
-        if (packet.payload?.targetId === this.myPeerId && Number.isFinite(sentAt) && sentAt > 0) {
-          const rtt = Math.min(60000, Math.max(1, Date.now() - sentAt));
-          const existing = this.peers.get(packet.senderId);
-          if (existing) {
-            existing.rttMs = rtt;
-            existing.lastSeenAt = Date.now();
-            this.emitPeersChange();
-          }
+          this.clearPeerTyping(senderPeerId);
         }
         break;
       }
@@ -968,21 +707,11 @@ export class P2PEngine {
           packet.senderName
         ).trim();
         if (!newNick) break;
-        const existing = this.peers.get(packet.senderId);
-        if (existing?.signPubKey) {
-          if (!packet.sig) break;
-          const ok = await verifyText(
-            existing.signPubKey,
-            `NICK:${packet.senderId}:${newNick}`,
-            packet.sig
-          );
-          if (!ok) break;
-        }
+        const existing = this.peers.get(senderPeerId);
         if (existing) {
           const oldNick = existing.nickname;
           existing.nickname = newNick;
-          existing.lastSeenAt = Date.now();
-          const remoteStream = this.remoteStreams.get(packet.senderId);
+          const remoteStream = this.remoteStreams.get(senderPeerId);
           if (remoteStream) {
             remoteStream.nickname = newNick;
             this.callbacks.onCallStreamsChange(Array.from(this.remoteStreams.values()));
@@ -996,28 +725,19 @@ export class P2PEngine {
       }
 
       case 'LEAVE': {
-        if (this.peers.has(packet.senderId)) {
-          this.removePeerState(packet.senderId);
+        if (this.peers.has(senderPeerId)) {
+          this.removePeerState(senderPeerId);
         }
         break;
       }
     }
   }
 
-  private async upsertPeer(
-    peerId: string,
-    nickname: string,
-    transport: ConnectionTransport,
-    helloData?: any
-  ): Promise<void> {
-    if (!peerId || peerId === this.myPeerId) return;
+  private upsertPeer(peerId: string, nickname: string, helloData?: any): void {
+    if (!peerId) return;
     if (!this.peers.has(peerId) && this.peers.size >= MAX_PEERS_IN_ROOM) return;
     this.clearNatWarnTimer();
     const safeNick = sanitizeString(nickname, MAX_NICKNAME_LENGTH, peerId.slice(-6)).trim();
-    const now = Date.now();
-
-    const signPubKey = typeof helloData?.signPubKey === 'string' ? helloData.signPubKey : undefined;
-    const ecdhPubKey = typeof helloData?.ecdhPubKey === 'string' ? helloData.ecdhPubKey : undefined;
 
     const existing = this.peers.get(peerId);
     let streamStateChanged = false;
@@ -1025,45 +745,22 @@ export class P2PEngine {
     if (existing) {
       existing.nickname = safeNick || existing.nickname;
       peerNick = existing.nickname;
-      existing.lastSeenAt = now;
-      if (transport === 'trystero-mesh') {
-        existing.transport = transport;
-      }
-      if (!existing.signPubKey && signPubKey) {
-        existing.signPubKey = signPubKey;
-      }
-      if (!existing.ecdhPubKey && ecdhPubKey) {
-        existing.ecdhPubKey = ecdhPubKey;
-        if (this.identity && !this.pairwiseKeys.has(peerId)) {
-          const derived = await derivePairwiseAesKey(this.identity.ecdhKeyPair.privateKey, ecdhPubKey);
-          if (derived) this.pairwiseKeys.set(peerId, derived);
-        }
-      }
       if (typeof helloData?.inCall === 'boolean') existing.inCall = helloData.inCall;
       if (typeof helloData?.hasVideo === 'boolean') existing.hasVideo = helloData.hasVideo;
       if (typeof helloData?.isScreenShare === 'boolean') existing.isScreenShare = helloData.isScreenShare;
       if (typeof helloData?.audioMuted === 'boolean') existing.audioMuted = helloData.audioMuted;
       if (typeof helloData?.deafened === 'boolean') existing.deafened = helloData.deafened;
     } else {
-      if (ecdhPubKey && this.identity && !this.pairwiseKeys.has(peerId)) {
-        const derived = await derivePairwiseAesKey(this.identity.ecdhKeyPair.privateKey, ecdhPubKey);
-        if (derived) this.pairwiseKeys.set(peerId, derived);
-      }
       const initialNick = safeNick || peerId.slice(-6);
       peerNick = initialNick;
       this.peers.set(peerId, {
         peerId,
         nickname: initialNick,
-        transport,
-        rttMs: transport === 'local-broadcast' ? 1 : null,
-        signPubKey,
-        ecdhPubKey,
         inCall: Boolean(helloData?.inCall),
         hasVideo: Boolean(helloData?.hasVideo),
         isScreenShare: Boolean(helloData?.isScreenShare),
         audioMuted: Boolean(helloData?.audioMuted),
         deafened: Boolean(helloData?.deafened),
-        lastSeenAt: now,
       });
     }
     const rs = this.remoteStreams.get(peerId);
@@ -1087,16 +784,15 @@ export class P2PEngine {
     this.emitPeersChange();
   }
 
-  public async sendChatMessage(
+  public sendChatMessage(
     text: string,
     replyTo?: ChatMessage['replyTo'],
-    whisperPeer?: { peerId: string; nickname: string },
-    forcedId?: string
-  ): Promise<ChatMessage> {
+    whisperPeer?: { peerId: string; nickname: string }
+  ): ChatMessage {
     const cleanText = sanitizeString(text, MAX_MESSAGE_TEXT_LENGTH).trim();
     const now = Date.now();
     const msg: ChatMessage = {
-      id: forcedId || generateUUID(),
+      id: generateUUID(),
       roomId: this.roomId,
       senderId: this.myPeerId,
       senderName: this.profile.nickname,
@@ -1109,81 +805,22 @@ export class P2PEngine {
       deliveryState: 'sent',
     };
 
-    const peerIds = Array.from(this.peers.keys());
-    this.outbox.enqueue(msg, peerIds, now);
-    await this.transmitChatMessage(msg, whisperPeer?.peerId);
-    return msg;
-  }
-
-  public async retryChatMessage(msg: ChatMessage): Promise<void> {
-    msg.deliveryState = 'sent';
-    this.outbox.enqueue(msg, Array.from(this.peers.keys()), Date.now());
-    await this.transmitChatMessage(msg, msg.targetPeerId);
-  }
-
-  private async transmitChatMessage(
-    msg: ChatMessage,
-    dmTargetId?: string,
-    targetTransportPeerId?: string
-  ): Promise<void> {
-    const sig = await this.signDataString(
-      `MSG:${msg.id}:${this.myPeerId}:${msg.timestamp}:${msg.text}`
-    );
-
-    const encKey = dmTargetId ? this.pairwiseKeys.get(dmTargetId) ?? null : null;
-
-    let payload: any;
-    let enc = false;
-    if (encKey) {
-      payload = {
-        cipher: await encryptJson(encKey, msg),
-        ...(dmTargetId ? { dmTarget: dmTargetId } : {}),
-      };
-      enc = true;
-    } else {
-      payload = { message: msg };
-    }
-
-    const packet = this.createBasePacket('CHAT_MSG', payload);
-    packet.sig = sig;
-    packet.enc = enc;
-
-    if (dmTargetId) {
-      this.sendRawUnicast(packet, dmTargetId, targetTransportPeerId);
-    } else if (targetTransportPeerId && this.pktAction) {
-      void this.pktAction.send(packet, { target: targetTransportPeerId }).catch(() => {});
+    const packet = this.createBasePacket('CHAT_MSG', { message: msg });
+    if (whisperPeer) {
+      this.sendRawUnicast(packet, whisperPeer.peerId);
     } else {
       this.sendRawBroadcast(packet);
     }
+    return msg;
   }
 
-  private async flushOutboxForPeer(logicalPeerId: string, transportPeerId?: string): Promise<void> {
-    const pending = this.outbox.getMessagesForPeer(logicalPeerId, this.roomId, Date.now(), OUTBOX_TTL_MS);
-    for (const msg of pending) {
-      await this.transmitChatMessage(msg, msg.targetPeerId, transportPeerId);
-    }
-  }
-
-  private flushOutboxToAll(): void {
-    const msgs = this.outbox.getAllPendingMessages(this.roomId, Date.now(), OUTBOX_TTL_MS);
-    for (const msg of msgs) {
-      void this.transmitChatMessage(msg, msg.targetPeerId);
-    }
-  }
-
-  public async sendReaction(messageId: string, emoji: string): Promise<void> {
+  public sendReaction(messageId: string, emoji: string): void {
     if (!isAllowedReaction(emoji)) return;
-    const sig = await this.signDataString(`REACT:${messageId}:${emoji}`);
-    const packet = this.createBasePacket('REACTION', { messageId, emoji });
-    packet.sig = sig;
-    this.sendRawBroadcast(packet);
+    this.sendPacketAll('REACTION', { messageId, emoji });
   }
 
-  public async deleteMessage(messageId: string): Promise<void> {
-    const sig = await this.signDataString(`DEL:${messageId}:${this.myPeerId}`);
-    const packet = this.createBasePacket('DELETE_MSG', { messageId });
-    packet.sig = sig;
-    this.sendRawBroadcast(packet);
+  public deleteMessage(messageId: string): void {
+    this.sendPacketAll('DELETE_MSG', { messageId });
   }
 
   private parseMediaMeta(raw: unknown): ActiveMediaMeta | null {
@@ -1191,8 +828,6 @@ export class P2PEngine {
     const r = raw as Record<string, unknown>;
     const attachment = validateMediaMeta(r);
     if (!attachment) return null;
-    const senderLogicalId = sanitizeId(r.senderLogicalId);
-    if (!senderLogicalId) return null;
     const senderName = sanitizeString(r.senderName, MAX_NICKNAME_LENGTH, 'peer').trim() || 'peer';
     const targetPeerId = r.targetPeerId ? sanitizeId(r.targetPeerId) : undefined;
     const targetPeerName = r.targetPeerName
@@ -1219,14 +854,11 @@ export class P2PEngine {
       targetPeerId: targetPeerId || undefined,
       targetPeerName: targetPeerName || undefined,
       replyTo,
-      senderLogicalId,
       senderName,
-      encrypted: Boolean(r.encrypted),
-      sig: typeof r.sig === 'string' ? r.sig.slice(0, 256) : undefined,
     };
   }
 
-  private ensurePlaceholderMediaMessage(meta: ActiveMediaMeta): void {
+  private ensurePlaceholderMediaMessage(meta: ActiveMediaMeta, senderPeerId: string): void {
     if (this.incomingTransferToMsg.has(meta.transferId)) return;
     const msgId = meta.transferId;
     this.incomingTransferToMsg.set(meta.transferId, msgId);
@@ -1234,7 +866,7 @@ export class P2PEngine {
     const msg: ChatMessage = {
       id: msgId,
       roomId: this.roomId,
-      senderId: meta.senderLogicalId,
+      senderId: senderPeerId,
       senderName: meta.senderName,
       text: '',
       timestamp: Date.now(),
@@ -1255,64 +887,28 @@ export class P2PEngine {
     this.callbacks.onChatMessage(msg);
   }
 
-  private async handleIncomingMediaBinary(
+  private handleIncomingMediaBinary(
     rawBuf: ArrayBuffer,
     meta: ActiveMediaMeta,
-    sourceTransportPeerId?: string
-  ): Promise<void> {
+    senderPeerId: string
+  ): void {
     if (this.seenTransfers.has(meta.transferId)) return;
     this.seenTransfers.add(meta.transferId);
 
-    let bytes: Uint8Array | null = new Uint8Array(rawBuf);
-    if (meta.encrypted) {
-      const key =
-        meta.targetPeerId === this.myPeerId
-          ? this.pairwiseKeys.get(meta.senderLogicalId)
-          : undefined;
-      if (!key) {
-        this.callbacks.onMediaCanceled(meta.transferId);
-        return;
-      }
-      bytes = await decryptBytes(key, bytes);
-      if (!bytes) {
-        this.callbacks.onMediaCanceled(meta.transferId);
-        return;
-      }
-    }
-
-    if (bytes.byteLength > MAX_MEDIA_BYTES) {
+    if (rawBuf.byteLength > MAX_MEDIA_BYTES) {
       this.callbacks.onMediaCanceled(meta.transferId);
       return;
     }
 
-    const peerInfo = this.peers.get(meta.senderLogicalId);
-    let verified = false;
-    if (peerInfo?.signPubKey) {
-      if (!meta.sig) {
-        this.callbacks.onMediaCanceled(meta.transferId);
-        return;
-      }
-      verified = await verifyText(
-        peerInfo.signPubKey,
-        `MEDIA:${meta.transferId}:${meta.senderLogicalId}:${meta.name}:${meta.size}`,
-        meta.sig
-      );
-      if (!verified) {
-        this.callbacks.onMediaCanceled(meta.transferId);
-        return;
-      }
-    }
-
-    const exactBuf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    const bytes = new Uint8Array(rawBuf);
     const resolvedMime = resolveTextBlobMime(bytes, meta.mimeType, meta.name);
-    const blob = new Blob([exactBuf as ArrayBuffer], { type: resolvedMime });
+    const blob = new Blob([rawBuf], { type: resolvedMime });
     this.callbacks.onMediaReceived(meta.transferId, blob, resolvedMime);
 
     const ack = this.createBasePacket('CHAT_ACK', {
       messageId: meta.transferId,
-      ackPeerId: this.myPeerId,
     });
-    this.sendRawUnicast(ack, meta.senderLogicalId, sourceTransportPeerId);
+    this.sendRawUnicast(ack, senderPeerId);
   }
 
   public async sendMediaAttachment(
@@ -1329,28 +925,10 @@ export class P2PEngine {
       throw new Error('File exceeds 25 MB limit.');
     }
 
-    const sig = await this.signDataString(
-      `MEDIA:${transferId}:${this.myPeerId}:${safeName}:${rawBuf.byteLength}`
-    );
-
-    const encKey = whisperPeer ? this.pairwiseKeys.get(whisperPeer.peerId) ?? null : null;
-
-    let wireBytes = new Uint8Array(rawBuf);
-    let encrypted = false;
-    if (encKey) {
-      wireBytes = new Uint8Array(await encryptBytes(encKey, wireBytes));
-      encrypted = true;
-    }
-
     const activePeers = this.room ? this.room.getPeers() : {};
-    const targetTid = whisperPeer ? this.logicalToTransport.get(whisperPeer.peerId) : undefined;
-    const hasLocalOnlyPeer = whisperPeer
-      ? !targetTid && this.peers.get(whisperPeer.peerId)?.transport === 'local-broadcast'
-      : Array.from(this.peers.values()).some(
-          (p) => p.transport === 'local-broadcast' && !this.logicalToTransport.has(p.peerId)
-        );
-    const hasWebRtcTargets = whisperPeer
-      ? Boolean(targetTid && targetTid in activePeers)
+    const targetPeerId = whisperPeer?.peerId;
+    const hasWebRtcTargets = targetPeerId
+      ? Boolean(targetPeerId in activePeers)
       : Object.keys(activePeers).length > 0;
     const willStreamWebRtc = Boolean(this.mediaAction && hasWebRtcTargets);
 
@@ -1362,7 +940,7 @@ export class P2PEngine {
       text: '',
       timestamp: Date.now(),
       replyTo,
-      targetPeerId: whisperPeer?.peerId,
+      targetPeerId,
       targetPeerName: whisperPeer?.nickname,
       ackedBy: [],
       deliveryState: willStreamWebRtc ? 'sending' : 'sent',
@@ -1387,30 +965,8 @@ export class P2PEngine {
       size: rawBuf.byteLength,
       ...(whisperPeer ? { targetPeerId: whisperPeer.peerId, targetPeerName: whisperPeer.nickname } : {}),
       ...(replyTo ? { replyTo } : {}),
-      senderLogicalId: this.myPeerId,
       senderName: this.profile.nickname,
-      encrypted,
-      ...(sig ? { sig } : {}),
     };
-
-    const wireCopy = wireBytes.buffer.slice(
-      wireBytes.byteOffset,
-      wireBytes.byteOffset + wireBytes.byteLength
-    );
-
-    let sentViaBc = false;
-    if (this.broadcastChannel && hasLocalOnlyPeer) {
-      try {
-        this.broadcastChannel.postMessage({
-          __bcMedia: true,
-          meta: metadata,
-          bytes: wireCopy,
-        });
-        sentViaBc = true;
-      } catch {
-        // ignore structured clone failure
-      }
-    }
 
     if (willStreamWebRtc && this.mediaAction) {
       const ctrl = new AbortController();
@@ -1421,21 +977,17 @@ export class P2PEngine {
         onProgress: (pct) => {
           this.callbacks.onMediaProgress(transferId, Math.min(99, Math.round(pct * 100)), 'sending');
         },
-        ...(targetTid ? { target: targetTid } : {}),
+        ...(targetPeerId ? { target: targetPeerId } : {}),
       };
       void this.mediaAction
-        .send(wireCopy, sendOpts)
+        .send(rawBuf, sendOpts)
         .then(() => {
           this.activeUploadAborts.delete(transferId);
           this.callbacks.onMediaProgress(transferId, 100, 'sending');
         })
-        .catch((err: any) => {
+        .catch(() => {
           this.activeUploadAborts.delete(transferId);
           if (ctrl.signal.aborted) return;
-          if (err?.kind === 'rejected' && sentViaBc) {
-            this.callbacks.onMediaProgress(transferId, 100, 'sending');
-            return;
-          }
           this.callbacks.onMediaFailed(transferId);
         });
     }
@@ -1960,33 +1512,6 @@ export class P2PEngine {
     }
   }
 
-  // =========================================================================
-  // HEARTBEAT & PEER PRUNING
-  // =========================================================================
-  private onHeartbeatTick(): void {
-    if (this.destroyed) return;
-    this.rateLimiter.prune();
-    const now = Date.now();
-    this.sendPacketAll('PING', { sentAt: now });
-
-    const failedIds = this.outbox.pruneExpired(now, OUTBOX_TTL_MS);
-    if (this.peers.size > 0) {
-      for (const failedId of failedIds) {
-        this.callbacks.onMessageFailed(failedId);
-      }
-    }
-
-    const expiredIds: string[] = [];
-    for (const [id, peer] of this.peers.entries()) {
-      if (now - peer.lastSeenAt > PEER_TIMEOUT_MS) {
-        expiredIds.push(id);
-      }
-    }
-    for (const id of expiredIds) {
-      this.removePeerState(id);
-    }
-  }
-
   private broadcastLeaveSync(): void {
     try {
       this.sendPacketAll('LEAVE', {});
@@ -2020,13 +1545,6 @@ export class P2PEngine {
       clearTimeout(info.timer);
     }
     this.typingMap.clear();
-  }
-
-  private warnDecryptMismatch(message: string): void {
-    const now = Date.now();
-    if (now - this.lastDecryptWarnAt < 10_000) return;
-    this.lastDecryptWarnAt = now;
-    this.callbacks.onSystemLog(message);
   }
 
   private emitSignalingState(): void {

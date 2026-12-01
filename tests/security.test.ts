@@ -21,22 +21,38 @@ describe('security module', () => {
     expect('constructor' in clean).toBe(false);
   });
 
-  it('validates incoming packets including v2 packet types and preserves sig/enc', () => {
+  it('validates incoming packets including v2 packet types and rejects removed PING/PONG', () => {
     const valid = validateIncomingPacket({
       packetId: 'pkt-1',
       type: 'REACTION',
       roomId: 'lobby',
-      senderId: 'revchat-p-abc',
+      senderId: 'abc123',
       senderName: 'Alice',
       timestamp: Date.now(),
       payload: { messageId: 'm1', emoji: '👍' },
-      sig: 'abc123',
-      enc: true,
     });
     expect(valid).not.toBeNull();
     expect(valid?.roomId).toBe('LOBBY');
-    expect(valid?.sig).toBe('abc123');
-    expect(valid?.enc).toBe(true);
+
+    expect(
+      validateIncomingPacket({
+        packetId: 'pkt-ping',
+        type: 'PING',
+        roomId: 'LOBBY',
+        senderId: 'peer1',
+        timestamp: Date.now(),
+      })
+    ).toBeNull();
+
+    expect(
+      validateIncomingPacket({
+        packetId: 'pkt-pong',
+        type: 'PONG',
+        roomId: 'LOBBY',
+        senderId: 'peer1',
+        timestamp: Date.now(),
+      })
+    ).toBeNull();
 
     expect(
       validateIncomingPacket({

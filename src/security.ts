@@ -16,14 +16,20 @@ const ALLOWED_PACKET_TYPES = new Set<PacketType>([
   'CHAT_MSG',
   'CHAT_ACK',
   'TYPING',
-  'PING',
-  'PONG',
   'NICK_CHANGE',
   'LEAVE',
   'REACTION',
   'DELETE_MSG',
   'MEDIA_CANCEL',
   'CALL_STATE',
+]);
+
+export const RATE_LIMITED_PACKET_TYPES = new Set<PacketType>([
+  'CHAT_MSG',
+  'TYPING',
+  'REACTION',
+  'DELETE_MSG',
+  'NICK_CHANGE',
 ]);
 
 const ALLOWED_MEDIA_KINDS = new Set<MediaKind>(['image', 'video', 'audio', 'file']);
@@ -120,9 +126,6 @@ export function validateIncomingPacket(raw: unknown): P2PPacket | null {
     return null;
   }
 
-  const sig = typeof clean.sig === 'string' ? clean.sig.slice(0, 256) : undefined;
-  const enc = typeof clean.enc === 'boolean' ? clean.enc : undefined;
-
   return {
     packetId,
     type,
@@ -131,8 +134,6 @@ export function validateIncomingPacket(raw: unknown): P2PPacket | null {
     senderName,
     timestamp,
     payload: clean.payload ?? {},
-    ...(sig ? { sig } : {}),
-    ...(enc !== undefined ? { enc } : {}),
   };
 }
 

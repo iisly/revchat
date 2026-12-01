@@ -72,38 +72,29 @@ export function buildRoomUrl(baseHref: string, roomId: string): string {
   }
 }
 
-function isPageReload(): boolean {
-  try {
-    const nav = globalThis.performance?.getEntriesByType?.('navigation')?.[0] as
-      | PerformanceNavigationTiming
-      | undefined;
-    return nav?.type === 'reload';
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Creates or restores a tab-scoped session profile.
  * Never touches persistent localStorage; sessionStorage auto-wipes when the browser tab closes.
- * Reuses clientId only on actual page reloads so duplicate/cloned tabs never collide on Peer ID.
+ * Always issues a fresh clientId per load so ephemeral peers and duplicated tabs never collide.
  */
 export function createSessionProfile(): UserProfile {
+  const clientId = randomId(6);
+  const defaultNick = clientId.toUpperCase();
+
   try {
     if (typeof sessionStorage !== 'undefined') {
       const saved = sessionStorage.getItem(SESSION_PROFILE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved) as Partial<UserProfile>;
-        if (parsed && typeof parsed.clientId === 'string' && parsed.clientId.length >= 4) {
-          const reload = isPageReload();
-          const savedClientId =
-            parsed.clientId.replace(/[^a-z0-9]/gi, '').slice(0, 12).toLowerCase() || randomId(6);
-          const clientId = reload ? savedClientId : randomId(6);
+        if (parsed && typeof parsed === 'object') {
+          const prevId =
+            typeof parsed.clientId === 'string'
+              ? parsed.clientId.replace(/[^a-z0-9]/gi, '').slice(0, 12).toLowerCase()
+              : '';
           const rawNick =
             typeof parsed.nickname === 'string' ? parsed.nickname.trim().slice(0, 24) : '';
-          const isAutoNick = !rawNick || rawNick.toUpperCase() === savedClientId.toUpperCase();
-          const defaultNick = clientId.toUpperCase();
-          const nickname = !reload && isAutoNick ? defaultNick : rawNick || defaultNick;
+          const isAutoNick = !rawNick || (prevId !== '' && rawNick.toUpperCase() === prevId.toUpperCase());
+          const nickname = isAutoNick ? defaultNick : rawNick;
           const theme =
             parsed.theme === 'light' || parsed.theme === 'dark' || parsed.theme === 'auto'
               ? parsed.theme
@@ -121,10 +112,9 @@ export function createSessionProfile(): UserProfile {
     // fall through to new profile
   }
 
-  const clientId = randomId(6);
   const fresh: UserProfile = {
     clientId,
-    nickname: clientId.toUpperCase(),
+    nickname: defaultNick,
     theme: 'auto',
     fontSize: DEFAULT_FONT_SIZE,
     soundMuted: false,
