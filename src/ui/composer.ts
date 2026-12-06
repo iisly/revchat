@@ -643,6 +643,7 @@ export class ComposerController {
         }
       );
     } catch (err: any) {
+      if (this.popoverMode !== 'voice') return;
       this.popoverMode = 'none';
       this.renderPopoverDOM();
       this.callbacks.onToast(err?.message || 'Microphone access denied.');

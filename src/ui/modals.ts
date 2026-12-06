@@ -147,7 +147,7 @@ ${REVCHAT_ASCII_BANNER}</pre>
                   <span class="help-step-num">3</span>
                   <div class="help-step-content">
                     <b>Actions &amp; Shortcuts</b>
-                    <span>Hover a message (tap on mobile) to react, copy, reply, or delete. Press <code>/</code> to focus chat.</span>
+                    <span>Hover a message (tap on mobile) to react, copy, reply, or delete. Press <code>/</code> to focus chat or <code>Ctrl+F</code> to search.</span>
                   </div>
                 </div>
               </div>

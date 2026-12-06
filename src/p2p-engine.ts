@@ -104,6 +104,7 @@ export class P2PEngine {
   private typingMap = new Map<string, { nickname: string; timer: number }>();
 
   private destroyed = false;
+  private roomGen = 0;
 
   // Call media state
   private localCallStream: MediaStream | null = null;
@@ -144,7 +145,7 @@ export class P2PEngine {
   public async start(): Promise<void> {
     if (this.destroyed) return;
 
-    await this.joinActiveRoom();
+    await this.joinActiveRoom(this.roomGen);
     if (this.destroyed) return;
 
     if (typeof document !== 'undefined') {
@@ -156,6 +157,7 @@ export class P2PEngine {
   public destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.roomGen++;
     this.leaveCall();
     this.broadcastLeaveSync();
 
@@ -194,15 +196,15 @@ export class P2PEngine {
 
   public async switchRoom(newRoomId: string): Promise<void> {
     const normalized = normalizeRoomId(newRoomId);
-    if (normalized === this.roomId) return;
+    if (normalized === this.roomId && this.room !== null) return;
 
+    const gen = ++this.roomGen;
     this.leaveCall();
     this.broadcastLeaveSync();
     for (const ctrl of this.activeUploadAborts.values()) {
       ctrl.abort();
     }
     this.activeUploadAborts.clear();
-    await this.teardownRoom();
 
     this.natWarnedThisSession = false;
     this.myTrysteroId = '';
@@ -217,7 +219,10 @@ export class P2PEngine {
     this.emitTypingChange();
     this.emitSignalingState();
 
-    await this.joinActiveRoom();
+    await this.teardownRoom();
+    if (this.destroyed || this.roomGen !== gen) return;
+
+    await this.joinActiveRoom(gen);
   }
 
   private buildRtcConfig(): RTCConfiguration {
@@ -277,8 +282,8 @@ export class P2PEngine {
     this.emitPeersChange();
   }
 
-  private async joinActiveRoom(): Promise<void> {
-    if (this.destroyed) return;
+  private async joinActiveRoom(gen = this.roomGen): Promise<void> {
+    if (this.destroyed || this.roomGen !== gen) return;
     this.signalingStatus = 'initializing';
     this.emitSignalingState();
 
@@ -483,15 +488,16 @@ export class P2PEngine {
       );
 
       await room.ready;
-      if (this.destroyed || this.room !== room) return;
+      if (this.destroyed || this.room !== room || this.roomGen !== gen) return;
 
       const self = await room.getSelf();
-      if (this.destroyed || this.room !== room) return;
+      if (this.destroyed || this.room !== room || this.roomGen !== gen) return;
       this.myTrysteroId = self.peerId;
 
       this.signalingStatus = 'ready';
       this.emitSignalingState();
     } catch {
+      if (this.destroyed || this.roomGen !== gen) return;
       this.signalingStatus = 'offline';
       this.emitSignalingState();
     }
@@ -1077,6 +1083,17 @@ export class P2PEngine {
     };
   }
 
+  private stopMediaStream(stream: MediaStream | null | undefined): void {
+    if (!stream) return;
+    for (const track of stream.getTracks()) {
+      try {
+        track.stop();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
   public async startCall(options: { video: boolean }): Promise<void> {
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error('Microphone / camera access requires HTTPS or localhost.');
@@ -1085,6 +1102,7 @@ export class P2PEngine {
       this.leaveCall();
     }
 
+    const genAtStart = this.roomGen;
     const constraints: MediaStreamConstraints = {
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       video: options.video
@@ -1094,6 +1112,10 @@ export class P2PEngine {
 
     const stream = await navigator.mediaDevices.getUserMedia(constraints);
     await this.detectMultipleCameras();
+    if (this.destroyed || this.roomGen !== genAtStart) {
+      this.stopMediaStream(stream);
+      return;
+    }
     this.localCallStream = stream;
     this.micAudioTrack = stream.getAudioTracks()[0] || null;
     this.localHasVideo = options.video;
@@ -1163,13 +1185,21 @@ export class P2PEngine {
       return false;
     }
 
+    const genAtStart = this.roomGen;
+    const streamAtStart = this.localCallStream;
     const camStream = await navigator.mediaDevices.getUserMedia({
       video: this.buildCameraVideoConstraints({ facingMode: this.cameraFacingMode }),
     });
     await this.detectMultipleCameras();
     const newTrack = camStream.getVideoTracks()[0];
-    if (!this.localCallStream || !newTrack) {
-      for (const t of camStream.getTracks()) t.stop();
+    if (
+      this.destroyed ||
+      this.roomGen !== genAtStart ||
+      this.localCallStream !== streamAtStart ||
+      !this.localCallStream ||
+      !newTrack
+    ) {
+      this.stopMediaStream(camStream);
       return this.localHasVideo;
     }
 
@@ -1309,11 +1339,13 @@ export class P2PEngine {
     if (!navigator.mediaDevices?.getDisplayMedia) {
       throw new Error('Screen sharing is not supported in this browser.');
     }
+    const genAtStart = this.roomGen;
     if (!this.localCallStream) {
       await this.startCall({ video: false });
     }
-    if (!this.localCallStream) return false;
+    if (this.destroyed || this.roomGen !== genAtStart || !this.localCallStream) return false;
 
+    const streamAtPrompt = this.localCallStream;
     const existingVideo = this.localCallStream.getVideoTracks()[0];
     if (!this.isScreenShare) {
       let disp: MediaStream;
@@ -1327,6 +1359,15 @@ export class P2PEngine {
           throw err;
         }
         disp = await navigator.mediaDevices.getDisplayMedia({ video: true });
+      }
+      if (
+        this.destroyed ||
+        this.roomGen !== genAtStart ||
+        this.localCallStream !== streamAtPrompt ||
+        !this.localCallStream
+      ) {
+        this.stopMediaStream(disp);
+        return false;
       }
 
       const dispTrack = disp.getVideoTracks()[0];
@@ -1350,6 +1391,11 @@ export class P2PEngine {
           const ctx = new AudioContext();
           if (ctx.state === 'suspended') {
             await ctx.resume();
+          }
+          if (this.destroyed || this.localCallStream !== streamAtPrompt) {
+            void ctx.close();
+            this.stopMediaStream(disp);
+            return false;
           }
           const dest = ctx.createMediaStreamDestination();
           const micTrack = this.micAudioTrack || this.localCallStream.getAudioTracks()[0] || null;

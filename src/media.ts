@@ -227,6 +227,7 @@ export class VoiceRecorder {
   private startAt = 0;
   private canceled = false;
   private stopping = false;
+  private startSeq = 0;
   private mimeType = '';
 
   public async start(
@@ -243,10 +244,16 @@ export class VoiceRecorder {
 
     this.canceled = false;
     this.stopping = false;
+    const seq = ++this.startSeq;
     this.chunks = [];
-    this.stream = await navigator.mediaDevices.getUserMedia({
+    const stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
+    if (this.canceled || seq !== this.startSeq) {
+      this.cleanupStream(stream);
+      return;
+    }
+    this.stream = stream;
 
     this.mimeType = pickBestAudioMimeType();
     this.recorder = this.mimeType
@@ -274,6 +281,7 @@ export class VoiceRecorder {
   }
 
   public async stop(): Promise<{ blob: Blob; mimeType: string; durationSec: number } | null> {
+    this.startSeq++;
     if (this.stopping) return null;
     this.stopping = true;
     if (this.timer !== null) {
@@ -325,6 +333,7 @@ export class VoiceRecorder {
   }
 
   public cancel(): void {
+    this.startSeq++;
     this.canceled = true;
     if (this.timer !== null) {
       clearInterval(this.timer);

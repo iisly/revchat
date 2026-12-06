@@ -10,7 +10,6 @@ import {
   iconMic,
   iconPaperclip,
   iconReply,
-  iconShare,
   iconSmilePlus,
   iconTrash,
 } from './icons';
@@ -310,22 +309,22 @@ export function renderSingleMessageHtml(
 }
 
 function renderEmptyStateHtml(ctx: MessageRenderContext): string {
-  const isLobby = ctx.roomId === 'LOBBY';
+  const safeRoom = escapeHtml(ctx.roomId);
+  const safeAttrRoom = escapeAttr(ctx.roomId);
   return `
     <div class="empty-state">
       <pre class="ascii-banner">
 ${REVCHAT_ASCII_BANNER}</pre>
-      <div class="empty-header">#${escapeHtml(ctx.roomId)}</div>
-      <div class="empty-actions">
-        <button type="button" class="small primary" id="btn-empty-invite">${iconShare(14)}<span>INVITE</span></button>
-        ${isLobby ? `<button type="button" class="small" id="btn-empty-new-room">NEW ROOM</button>` : ''}
-      </div>
-      <div class="empty-hint">
-        ${
-          isLobby
-            ? 'Public lobby — share the invite link or create a private room. Messages are sent live to online peers only and never saved.'
-            : 'Share the invite link or room code to start talking. Messages are sent live to online peers only and never saved.'
-        }
+      <div class="empty-tagline">
+        <button
+          type="button"
+          class="empty-room-code"
+          id="btn-empty-copy-room"
+          title="Copy invite link for #${safeAttrRoom}"
+          aria-label="Copy invite link for #${safeAttrRoom}"
+        >#${safeRoom}</button>
+        <span class="empty-sep" aria-hidden="true">·</span>
+        <span>P2P WEB CHAT</span>
       </div>
     </div>
   `;

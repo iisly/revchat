@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   BlobUrlRegistry,
+  VoiceRecorder,
   canOpenFileInBrowser,
   classifyMime,
   extractClipboardFiles,
@@ -12,6 +13,7 @@ import {
 describe('media classification and file helpers', () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
   it('infers MIME types cleanly from common filenames and extensions', () => {
     expect(inferMimeFromFilename('photo.JPG')).toBe('image/jpeg');
@@ -114,5 +116,38 @@ describe('media classification and file helpers', () => {
     expect(normalizePastedFile(unnamedPdf).name).toBe('pasted-file.pdf');
 
     expect(normalizePastedFile(namedFile)).toBe(namedFile);
+  });
+
+  it('stops stream tracks and skips MediaRecorder if VoiceRecorder is canceled during getUserMedia', async () => {
+    let resolveStream!: (s: MediaStream) => void;
+    const stopTrack = vi.fn();
+    const fakeStream = {
+      getTracks: () => [{ stop: stopTrack }],
+    } as unknown as MediaStream;
+
+    const getUserMedia = vi.fn(
+      () =>
+        new Promise<MediaStream>((resolve) => {
+          resolveStream = resolve;
+        })
+    );
+    const mediaRecorderCtor = vi.fn();
+    (mediaRecorderCtor as any).isTypeSupported = vi.fn(() => true);
+
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia } });
+    vi.stubGlobal('MediaRecorder', mediaRecorderCtor);
+
+    const recorder = new VoiceRecorder();
+    const startP = recorder.start(
+      () => {},
+      () => {}
+    );
+
+    recorder.cancel();
+    resolveStream(fakeStream);
+    await startP;
+
+    expect(stopTrack).toHaveBeenCalledTimes(1);
+    expect(mediaRecorderCtor).not.toHaveBeenCalled();
   });
 });

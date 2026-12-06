@@ -122,6 +122,7 @@ class RevChatApp {
   private stopTypingTimer: number | null = null;
   private toastTimer: number | null = null;
   private lastPeersListHtml = '';
+  private roomSwitchSeq = 0;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -162,6 +163,7 @@ class RevChatApp {
 
   private setupLifecycleCleanup(): void {
     const cleanup = () => {
+      this.composer.closePopovers();
       this.composer.clearStagedFiles();
       this.callDock.destroy();
       this.notifications.destroy();
@@ -171,7 +173,6 @@ class RevChatApp {
       }
     };
     window.addEventListener('pagehide', cleanup);
-    window.addEventListener('beforeunload', cleanup);
     window.addEventListener('pageshow', (e) => {
       if (e.persisted) {
         window.location.reload();
@@ -202,6 +203,28 @@ class RevChatApp {
     });
 
     document.addEventListener('keydown', (e) => {
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        !e.shiftKey &&
+        !e.isComposing &&
+        e.key.toLowerCase() === 'f'
+      ) {
+        if (this.activeModal !== 'none') return;
+        e.preventDefault();
+        if (this.mobileDrawerOpen) this.setMobileDrawerOpen(false);
+        if (!this.searchOpen) {
+          this.searchOpen = true;
+          this.root.querySelector('#btn-toggle-search')?.classList.add('active');
+          this.updateSearchBarDOM();
+        } else {
+          const searchInput = this.root.querySelector('#input-search') as HTMLInputElement | null;
+          searchInput?.focus();
+          searchInput?.select();
+        }
+        return;
+      }
+
       if (
         e.key === '/' &&
         !e.ctrlKey &&
@@ -257,6 +280,7 @@ class RevChatApp {
           return;
         }
         if (this.searchOpen) {
+          e.preventDefault();
           this.searchOpen = false;
           this.searchQuery = '';
           this.root.querySelector('#btn-toggle-search')?.classList.remove('active');
@@ -605,7 +629,13 @@ class RevChatApp {
       this.setMobileDrawerOpen(false);
       return;
     }
+    const seq = ++this.roomSwitchSeq;
+    if (this.stopTypingTimer) {
+      clearTimeout(this.stopTypingTimer);
+      this.stopTypingTimer = null;
+    }
     this.callDock.reset();
+    this.composer.closePopovers();
     this.composer.clearStagedFiles();
     this.blobs.revokeAll();
     this.roomId = normalized;
@@ -622,6 +652,7 @@ class RevChatApp {
     this.localCallStream = null;
     this.remoteCallStreams = [];
     await this.engine.switchRoom(this.roomId);
+    if (seq !== this.roomSwitchSeq) return;
     this.render();
     this.scrollToBottom();
   }
@@ -648,7 +679,14 @@ class RevChatApp {
     this.showToast(this.profile.soundMuted ? 'Sound muted' : 'Sound enabled');
   }
 
-  private handleSendMessage(rawInput: string): void {
+  private handleSendMessage(
+    rawInput: string,
+    ctxOverride?: {
+      roomId: string;
+      replyTo?: ChatMessage['replyTo'];
+      whisperTarget?: { peerId: string; nickname: string };
+    }
+  ): void {
     this.notifications.unlockAudio();
     const text = rawInput.trim();
     if (!text) return;
@@ -661,7 +699,7 @@ class RevChatApp {
       return;
     }
 
-    this.dispatchUserChat(expandInlineTokens(text, this.profile.nickname));
+    this.dispatchUserChat(expandInlineTokens(text, this.profile.nickname), ctxOverride);
   }
 
   private executeSlashCommand(text: string): boolean {
@@ -751,7 +789,33 @@ class RevChatApp {
     }
   }
 
-  private dispatchUserChat(text: string): void {
+  private dispatchUserChat(
+    text: string,
+    ctxOverride?: {
+      roomId: string;
+      replyTo?: ChatMessage['replyTo'];
+      whisperTarget?: { peerId: string; nickname: string };
+    }
+  ): void {
+    if (ctxOverride) {
+      if (this.roomId !== ctxOverride.roomId) return;
+      if (
+        ctxOverride.whisperTarget &&
+        !this.peers.some((p) => p.peerId === ctxOverride.whisperTarget!.peerId)
+      ) {
+        return;
+      }
+      this.engine.sendTyping(false);
+      const msg = this.engine.sendChatMessage(
+        text,
+        ctxOverride.replyTo,
+        ctxOverride.whisperTarget
+      );
+      this.pushMessageToMemory(msg, false);
+      this.scrollToBottom();
+      return;
+    }
+
     const reply = this.replyTo;
     const whisper = this.whisperTarget;
     this.replyTo = undefined;
@@ -763,12 +827,26 @@ class RevChatApp {
     this.scrollToBottom();
   }
 
-  private async handleSelectedFiles(fileList: FileList | File[]): Promise<void> {
+  private async handleSelectedFiles(
+    fileList: FileList | File[],
+    ctx: {
+      roomId: string;
+      replyTo?: ChatMessage['replyTo'];
+      whisperTarget?: { peerId: string; nickname: string };
+    }
+  ): Promise<void> {
     this.notifications.unlockAudio();
     const files = Array.from(fileList);
     if (files.length === 0) return;
 
     for (const file of files) {
+      if (this.roomId !== ctx.roomId) return;
+      if (
+        ctx.whisperTarget &&
+        !this.peers.some((p) => p.peerId === ctx.whisperTarget!.peerId)
+      ) {
+        return;
+      }
       if (file.size === 0) {
         this.showToast(`Skipped empty file: ${file.name}`);
         continue;
@@ -779,6 +857,7 @@ class RevChatApp {
 
       if (kind === 'image') {
         const compressed = await compressImageIfNeeded(file);
+        if (this.roomId !== ctx.roomId) return;
         blobToSend = compressed.blob;
         mime = compressed.mimeType;
         if (!compressed.canRenderAsImage) {
@@ -787,6 +866,13 @@ class RevChatApp {
       }
 
       const stableBytes = await blobToSend.arrayBuffer();
+      if (this.roomId !== ctx.roomId) return;
+      if (
+        ctx.whisperTarget &&
+        !this.peers.some((p) => p.peerId === ctx.whisperTarget!.peerId)
+      ) {
+        return;
+      }
       mime = resolveTextBlobMime(stableBytes, mime, file.name);
       const stableBlob = new Blob([stableBytes], { type: mime });
 
@@ -803,14 +889,13 @@ class RevChatApp {
             name: sanitizeFilename(file.name),
             mimeType: mime,
           },
-          this.replyTo,
-          this.whisperTarget,
+          ctx.replyTo,
+          ctx.whisperTarget,
           (msg) => {
             if (msg.attachment) {
               msg.attachment.url = this.blobs.create(stableBlob);
             }
-            this.replyTo = undefined;
-            this.updateContextBannerDOM();
+            ctx.replyTo = undefined;
             this.pushMessageToMemory(msg, false);
             this.scrollToBottom();
           }
@@ -991,7 +1076,7 @@ class RevChatApp {
                 type="button"
                 class="small icon-btn ${this.searchOpen ? 'active' : ''}"
                 id="btn-toggle-search"
-                title="Search messages"
+                title="Search messages (Ctrl+F)"
                 aria-label="Search messages"
               >${iconSearch(18)}</button>
             </div>
@@ -1232,6 +1317,10 @@ class RevChatApp {
   }
 
   private rerenderSingleMessageRow(messageId: string): void {
+    if (this.searchQuery.trim()) {
+      this.appendOrRefreshMessages();
+      return;
+    }
     const msg = this.messageMap.get(messageId);
     const row = this.root.querySelector(`.msg-row[data-msg-id="${messageId}"]`);
     if (!msg || !row) return;
@@ -1650,9 +1739,17 @@ class RevChatApp {
     this.composer.closeNonVoicePopovers();
 
     if (stagedFiles.length > 0) {
-      void this.handleSelectedFiles(stagedFiles).then(() => {
-        if (hasText) {
-          this.handleSendMessage(rawVal);
+      const sendCtx = {
+        roomId: this.roomId,
+        replyTo: this.replyTo ? { ...this.replyTo } : undefined,
+        whisperTarget: this.whisperTarget ? { ...this.whisperTarget } : undefined,
+      };
+      this.replyTo = undefined;
+      this.updateContextBannerDOM();
+
+      void this.handleSelectedFiles(stagedFiles, sendCtx).then(() => {
+        if (hasText && this.roomId === sendCtx.roomId) {
+          this.handleSendMessage(rawVal, sendCtx);
         }
       });
     } else if (hasText) {
@@ -1858,13 +1955,10 @@ class RevChatApp {
         });
       }
 
-      if (targetEl.closest('#btn-empty-invite')) {
-        void this.openInviteModal();
-        return;
-      }
-
-      if (targetEl.closest('#btn-empty-new-room')) {
-        void this.switchToRandomRoom();
+      if (targetEl.closest('#btn-empty-copy-room')) {
+        void copyTextToClipboard(this.getInviteUrl()).then((ok) =>
+          this.showToast(ok ? 'Invite link copied' : 'Could not copy invite link')
+        );
         return;
       }
 
