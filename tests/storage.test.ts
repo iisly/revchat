@@ -54,10 +54,10 @@ describe('storage & URL routing module', () => {
     expect(p1.nickname).toMatch(/^[2-9A-HJ-NP-Z]{6}$/);
     expect(p1.fontSize).toBe(16);
 
-    // Next load with auto-generated nickname issues new clientId and matching new auto-nick
+    // Next load preserves the existing nickname while issuing a fresh clientId
     const p2 = createSessionProfile();
     expect(p2.clientId).not.toBe(p1.clientId);
-    expect(p2.nickname).toBe(p2.clientId.toUpperCase());
+    expect(p2.nickname).toBe(p1.nickname);
 
     // Custom nickname and preferences persist across loads while clientId stays fresh
     p2.nickname = 'CustomNick';

@@ -87,14 +87,9 @@ export function createSessionProfile(): UserProfile {
       if (saved) {
         const parsed = JSON.parse(saved) as Partial<UserProfile>;
         if (parsed && typeof parsed === 'object') {
-          const prevId =
-            typeof parsed.clientId === 'string'
-              ? parsed.clientId.replace(/[^a-z0-9]/gi, '').slice(0, 12).toLowerCase()
-              : '';
           const rawNick =
             typeof parsed.nickname === 'string' ? parsed.nickname.trim().slice(0, 24) : '';
-          const isAutoNick = !rawNick || (prevId !== '' && rawNick.toUpperCase() === prevId.toUpperCase());
-          const nickname = isAutoNick ? defaultNick : rawNick;
+          const nickname = rawNick || defaultNick;
           const theme =
             parsed.theme === 'light' || parsed.theme === 'dark' || parsed.theme === 'auto'
               ? parsed.theme
