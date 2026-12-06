@@ -424,12 +424,12 @@ button.icon-btn.muted {
   justify-content: space-between;
   gap: 6px;
   min-height: 38px;
-  padding: 4px 7px;
+  padding: 4px 8px;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   font-family: var(--font-mono);
-  font-size: var(--text-sm);
+  font-size: var(--text-md);
   min-width: 0;
 }
 
