@@ -70,4 +70,60 @@ describe('markdown module', () => {
     const plain = formatMessageBody('| just pipes | not a table |');
     expect(plain).toBe('| just pipes | not a table |');
   });
+
+  it('renders headings, dividers, and bullet/numbered lists without breaking hashtags or italics', () => {
+    const md = [
+      '## Section 1',
+      '',
+      '#LOBBY and #123 stay plain',
+      '',
+      '---',
+      '',
+      '* **First** item',
+      '',
+      '- Second *italic* item',
+      '',
+      '1. Step one',
+      '2. Step two',
+    ].join('\n');
+    const html = formatMessageBody(md);
+    expect(html).toContain('<div class="msg-heading msg-h2">Section 1</div>');
+    expect(html).toContain('#LOBBY and #123 stay plain');
+    expect(html).toContain('<hr class="msg-hr" />');
+    expect(html).toContain(
+      '<ul class="msg-list"><li><strong>First</strong> item</li><li>Second <em>italic</em> item</li></ul>'
+    );
+    expect(html).toContain('<ol class="msg-list"><li>Step one</li><li>Step two</li></ol>');
+  });
+
+  it('renders markdown links safely and blocks unsafe protocols', () => {
+    const html = formatMessageBody(
+      'Visit [www.google.com](https://www.google.com) and [bad](javascript:alert(1))'
+    );
+    expect(html).toContain(
+      '<a href="https://www.google.com" title="https://www.google.com" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">www.google.com</a>'
+    );
+    expect(html).not.toContain('href="javascript:');
+    expect(html).toContain('and [bad](javascript:alert(1))');
+  });
+
+  it('recovers AI-pasted tables with <br> line breaks and trailing pipes on following lines', () => {
+    const md = [
+      '| Event | Tahoe | Reno |',
+      '| --- | --- | --- |',
+      '| **Timeout** | `cwnd = 1`<br>',
+      '',
+      '<br>Slow Start | **OK**<br>',
+      '',
+      '<br>Fast Recovery',
+      '',
+      ' |',
+    ].join('\n');
+    const html = formatMessageBody(md);
+    expect(html).toContain('<table class="msg-table">');
+    expect(html).toContain(
+      '<td><strong>Timeout</strong></td><td><code class="msg-inline-code">cwnd = 1</code><br>Slow Start</td><td><strong>OK</strong><br>Fast Recovery</td>'
+    );
+    expect(formatMessageBody('Outside <br> stays literal')).toBe('Outside &lt;br&gt; stays literal');
+  });
 });

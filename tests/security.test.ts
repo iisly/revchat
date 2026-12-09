@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   MAX_MEDIA_BYTES,
+  MAX_MESSAGE_TEXT_LENGTH,
+  MAX_REPLY_PREVIEW_LENGTH,
   PeerRateLimiter,
   isAllowedReaction,
   sanitizeFilename,
@@ -121,6 +123,27 @@ describe('security module', () => {
     );
     expect(msg).not.toBeNull();
     expect(msg?.attachment?.kind).toBe('audio');
+  });
+
+  it('allows long messages up to 20,000 chars and unifies reply preview length to 80 chars', () => {
+    expect(MAX_MESSAGE_TEXT_LENGTH).toBe(20_000);
+    expect(MAX_REPLY_PREVIEW_LENGTH).toBe(80);
+
+    const longText = 'x'.repeat(10_000);
+    const longReply = 'r'.repeat(120);
+    const msg = validateChatMessage(
+      {
+        id: 'm-long',
+        senderId: 'peer-1',
+        senderName: 'Bob',
+        text: longText,
+        timestamp: Date.now(),
+        replyTo: { id: 'm-0', senderName: 'Alice', text: longReply },
+      },
+      'LOBBY'
+    );
+    expect(msg?.text.length).toBe(10_000);
+    expect(msg?.replyTo?.text.length).toBe(80);
   });
 
   it('enforces reaction whitelist and peer rate limiter', () => {

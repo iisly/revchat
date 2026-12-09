@@ -16,6 +16,21 @@ const MAX_TABLE_ROWS = 50;
 
 type TableAlign = 'left' | 'center' | 'right';
 
+function lineStartsWithPipe(line: string): boolean {
+  const t = line.trim();
+  return t.startsWith('|') && !t.startsWith('||');
+}
+
+function lineEndsWithPipe(line: string): boolean {
+  const t = line.trim();
+  if (t.length <= 1 && lineStartsWithPipe(line)) return false;
+  return t.endsWith('|') && !t.endsWith('||') && !t.endsWith('\\|');
+}
+
+function formatTableCellBr(input: string): string {
+  return input.replace(/(?:&lt;br\s*\/?&gt;\s*)+/gi, '<br>');
+}
+
 function splitTableRow(line: string): string[] {
   const trimmed = line.trim();
   if (!trimmed.includes('|')) return [];
@@ -75,6 +90,22 @@ function parseTableSeparator(line: string, expectedCols: number): TableAlign[] |
   return aligns;
 }
 
+function matchHeadingLine(line: string): RegExpMatchArray | null {
+  return line.match(/^(#{1,4})\s+(.+)$/);
+}
+
+function isHrLine(line: string): boolean {
+  return /^\s*(?:---+|\*\*\*+|___+)\s*$/.test(line);
+}
+
+function matchUlItem(line: string): RegExpMatchArray | null {
+  return line.match(/^\s*[-*]\s+(.+)$/);
+}
+
+function matchOlItem(line: string): RegExpMatchArray | null {
+  return line.match(/^\s*\d+\.\s+(.+)$/);
+}
+
 function applyInlineFormatting(input: string, myLower: string): string {
   let res = input;
   res = res.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
@@ -95,7 +126,8 @@ function applyInlineFormatting(input: string, myLower: string): string {
  * Tokenizer-based formatter:
  * 1. Protects fenced code blocks (```...```) and inline code (`...`) before escaping/inline rules.
  * 2. Escapes HTML safely.
- * 3. Renders tables (| a | b |), blockquotes (> ...), safe https?:// links (protected from italic/bold mangling),
+ * 3. Renders tables (| a | b |), headings (#–####), dividers (---), lists (- / 1.),
+ *    blockquotes (> ...), Markdown & bare https?:// links (protected from emphasis mangling),
  *    **bold**, *italic*, ~~strike~~, ||spoiler||, and @mentions.
  */
 export function formatMessageBody(raw: string, myNickname?: string): string {
@@ -126,7 +158,19 @@ export function formatMessageBody(raw: string, myNickname?: string): string {
   // 3. Escape all remaining HTML
   let safe = escapeHtml(text);
 
-  // 4. Protect links before emphasis parsing so URLs with * or _ stay intact
+  const myLower = myNickname ? myNickname.toLowerCase() : '';
+
+  // 4a. Markdown links [text](https?://...)
+  safe = safe.replace(
+    /\[([^\]]+)\]\((https?:\/\/[^\s<>"'`)\uE000\uE001]+)\)/g,
+    (_m, label: string, url: string) => {
+      const renderedLabel = applyInlineFormatting(label, myLower);
+      const anchor = `<a href="${url}" title="${url}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">${renderedLabel}</a>`;
+      return stash(anchor);
+    }
+  );
+
+  // 4b. Protect bare links before emphasis parsing so URLs with * or _ stay intact
   safe = safe.replace(/\b(https?:\/\/[^\s<>"'`\uE000\uE001]+)/g, (match) => {
     let url = match;
     let suffix = '';
@@ -142,17 +186,31 @@ export function formatMessageBody(raw: string, myNickname?: string): string {
     return `${stash(anchor)}${suffix}`;
   });
 
-  const myLower = myNickname ? myNickname.toLowerCase() : '';
-
-  // 5. Tables and blockquotes
+  // 5. Block elements (tables, dividers, headings, lists, blockquotes)
   const lines = safe.split(/\r?\n/);
   const built: string[] = [];
   let quoteBuf: string[] = [];
+  let listBuf: { tag: 'ul' | 'ol'; items: string[] } | null = null;
+
   const flushQuote = () => {
     if (quoteBuf.length > 0) {
       built.push(`<blockquote class="msg-blockquote">${quoteBuf.join('\n')}</blockquote>`);
       quoteBuf = [];
     }
+  };
+  const flushList = () => {
+    if (listBuf && listBuf.items.length > 0) {
+      const { tag, items } = listBuf;
+      const listHtml = `<${tag} class="msg-list">${items
+        .map((it) => `<li>${applyInlineFormatting(it, myLower)}</li>`)
+        .join('')}</${tag}>`;
+      built.push(stash(listHtml));
+    }
+    listBuf = null;
+  };
+  const flushAllBlocks = () => {
+    flushQuote();
+    flushList();
   };
 
   for (let i = 0; i < lines.length; ) {
@@ -164,19 +222,45 @@ export function formatMessageBody(raw: string, myNickname?: string): string {
         : null;
 
     if (aligns && !line.startsWith('&gt;')) {
-      flushQuote();
+      flushAllBlocks();
       i += 2;
       const bodyRows: string[][] = [];
       while (i < lines.length && bodyRows.length < MAX_TABLE_ROWS) {
-        const rowLine = lines[i];
-        if (!rowLine.trim() || !rowLine.includes('|') || rowLine.startsWith('&gt;')) {
+        const startLine = lines[i];
+        if (!startLine.trim() || !startLine.includes('|') || startLine.startsWith('&gt;')) {
           break;
         }
-        const rawCells = splitTableRow(rowLine);
+        let rowBuf = startLine;
+        let nextIdx = i + 1;
+        if (lineStartsWithPipe(rowBuf) && !lineEndsWithPipe(rowBuf)) {
+          let candidate = rowBuf;
+          const maxLook = Math.min(lines.length, nextIdx + 24);
+          for (let look = nextIdx; look < maxLook; look++) {
+            const lookLine = lines[look];
+            if (!lookLine.trim()) continue;
+            if (matchHeadingLine(lookLine) || isHrLine(lookLine) || lookLine.startsWith('&gt;')) {
+              break;
+            }
+            if (
+              lineStartsWithPipe(lookLine) &&
+              lineEndsWithPipe(lookLine) &&
+              splitTableRow(lookLine).length === headerCells.length
+            ) {
+              break;
+            }
+            candidate = `${candidate} ${lookLine.trim()}`;
+            if (lineEndsWithPipe(candidate)) {
+              rowBuf = candidate;
+              nextIdx = look + 1;
+              break;
+            }
+          }
+        }
+        const rawCells = splitTableRow(rowBuf);
         if (rawCells.length === 0) break;
         const padded = headerCells.map((_, colIdx) => rawCells[colIdx] ?? '');
         bodyRows.push(padded);
-        i++;
+        i = nextIdx;
       }
 
       const alignClass = (colIdx: number) => {
@@ -189,7 +273,7 @@ export function formatMessageBody(raw: string, myNickname?: string): string {
       const theadHtml = headerCells
         .map(
           (cell, colIdx) =>
-            `<th${alignClass(colIdx)}>${applyInlineFormatting(cell, myLower)}</th>`
+            `<th${alignClass(colIdx)}>${formatTableCellBr(applyInlineFormatting(cell, myLower))}</th>`
         )
         .join('');
       const tbodyHtml = bodyRows
@@ -198,7 +282,7 @@ export function formatMessageBody(raw: string, myNickname?: string): string {
             `<tr>${row
               .map(
                 (cell, colIdx) =>
-                  `<td${alignClass(colIdx)}>${applyInlineFormatting(cell, myLower)}</td>`
+                  `<td${alignClass(colIdx)}>${formatTableCellBr(applyInlineFormatting(cell, myLower))}</td>`
               )
               .join('')}</tr>`
         )
@@ -209,31 +293,98 @@ export function formatMessageBody(raw: string, myNickname?: string): string {
       continue;
     }
 
+    if (isHrLine(line)) {
+      flushAllBlocks();
+      built.push(stash('<hr class="msg-hr" />'));
+      i++;
+      continue;
+    }
+
+    const hMatch = matchHeadingLine(line);
+    if (hMatch) {
+      flushAllBlocks();
+      const level = hMatch[1].length;
+      built.push(
+        stash(`<div class="msg-heading msg-h${level}">${applyInlineFormatting(hMatch[2].trim(), myLower)}</div>`)
+      );
+      i++;
+      continue;
+    }
+
+    const ulMatch = matchUlItem(line);
+    if (ulMatch) {
+      flushQuote();
+      if (listBuf && listBuf.tag !== 'ul') flushList();
+      if (!listBuf) listBuf = { tag: 'ul', items: [] };
+      listBuf.items.push(ulMatch[1]);
+      i++;
+      continue;
+    }
+
+    const olMatch = matchOlItem(line);
+    if (olMatch) {
+      flushQuote();
+      if (listBuf && listBuf.tag !== 'ol') flushList();
+      if (!listBuf) listBuf = { tag: 'ol', items: [] };
+      listBuf.items.push(olMatch[1]);
+      i++;
+      continue;
+    }
+
+    if (!line.trim() && listBuf) {
+      let peek = i + 1;
+      while (peek < lines.length && !lines[peek].trim()) peek++;
+      const sameList =
+        peek < lines.length &&
+        (listBuf.tag === 'ul' ? Boolean(matchUlItem(lines[peek])) : Boolean(matchOlItem(lines[peek])));
+      if (sameList) {
+        i++;
+        continue;
+      }
+      flushList();
+    }
+
     if (line.startsWith('&gt; ')) {
+      flushList();
       quoteBuf.push(line.slice(5));
     } else if (line === '&gt;') {
+      flushList();
       quoteBuf.push('');
     } else {
-      flushQuote();
+      flushAllBlocks();
       built.push(line);
     }
     i++;
   }
-  flushQuote();
+  flushAllBlocks();
 
   const isBlockItem = (item: string): boolean => {
     if (item.startsWith('<blockquote')) return true;
     if (/^\uE000TOK\d+\uE001$/.test(item)) {
       const html = placeholders[Number(item.slice(4, -1))] ?? '';
-      return html.startsWith('<pre') || html.startsWith('<div class="msg-table-wrap"');
+      return (
+        html.startsWith('<pre') ||
+        html.startsWith('<div class="msg-table-wrap"') ||
+        html.startsWith('<div class="msg-heading') ||
+        html.startsWith('<hr class="msg-hr"') ||
+        html.startsWith('<ul class="msg-list"') ||
+        html.startsWith('<ol class="msg-list"')
+      );
     }
     return false;
   };
 
+  const compactBuilt = built.filter((item, idx) => {
+    if (item !== '') return true;
+    const prevBlock = idx > 0 && isBlockItem(built[idx - 1]);
+    const nextBlock = idx + 1 < built.length && isBlockItem(built[idx + 1]);
+    return !prevBlock && !nextBlock;
+  });
+
   safe = '';
-  for (let i = 0; i < built.length; i++) {
-    const cur = built[i];
-    if (i > 0 && !isBlockItem(built[i - 1]) && !isBlockItem(cur)) {
+  for (let i = 0; i < compactBuilt.length; i++) {
+    const cur = compactBuilt[i];
+    if (i > 0 && !isBlockItem(compactBuilt[i - 1]) && !isBlockItem(cur)) {
       safe += '\n';
     }
     safe += cur;
@@ -242,7 +393,7 @@ export function formatMessageBody(raw: string, myNickname?: string): string {
   // 6. Inline emphasis, spoiler, and mentions
   safe = applyInlineFormatting(safe, myLower);
 
-  // 7. Restore placeholders (loop once more for nested tokens inside stashed tables)
+  // 7. Restore placeholders (loop once more for nested tokens inside stashed tables/lists/headings)
   while (/\uE000TOK(\d+)\uE001/.test(safe)) {
     safe = safe.replace(/\uE000TOK(\d+)\uE001/g, (_m, idxStr) => placeholders[Number(idxStr)] ?? '');
   }

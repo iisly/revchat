@@ -6,6 +6,7 @@ import {
   MAX_MESSAGE_TEXT_LENGTH,
   MAX_NICKNAME_LENGTH,
   MAX_PEERS_IN_ROOM,
+  MAX_REPLY_PREVIEW_LENGTH,
   PeerRateLimiter,
   RATE_LIMITED_PACKET_TYPES,
   isAllowedReaction,
@@ -845,7 +846,7 @@ export class P2PEngine {
       const rp = r.replyTo as Record<string, unknown>;
       const rId = sanitizeId(rp.id);
       const rSender = sanitizeString(rp.senderName, MAX_NICKNAME_LENGTH);
-      const rText = sanitizeString(rp.text, 120);
+      const rText = sanitizeString(rp.text, MAX_REPLY_PREVIEW_LENGTH);
       if (rId && rSender && rText) {
         replyTo = { id: rId, senderName: rSender, text: rText };
       }

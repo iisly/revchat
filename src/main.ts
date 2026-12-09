@@ -29,7 +29,9 @@ import { NotificationManager } from './notifications';
 import { P2PEngine } from './p2p-engine';
 import { generateQrSvg } from './qrcode';
 import {
+  MAX_MESSAGE_TEXT_LENGTH,
   MAX_NICKNAME_LENGTH,
+  MAX_REPLY_PREVIEW_LENGTH,
   isAllowedReaction,
   sanitizeFilename,
   sanitizeString,
@@ -806,6 +808,9 @@ class RevChatApp {
         return;
       }
       this.engine.sendTyping(false);
+      if (text.trim().length > MAX_MESSAGE_TEXT_LENGTH) {
+        this.showToast(`Message trimmed to ${MAX_MESSAGE_TEXT_LENGTH.toLocaleString()} characters.`);
+      }
       const msg = this.engine.sendChatMessage(
         text,
         ctxOverride.replyTo,
@@ -822,6 +827,9 @@ class RevChatApp {
     this.engine.sendTyping(false);
     this.updateContextBannerDOM();
 
+    if (text.trim().length > MAX_MESSAGE_TEXT_LENGTH) {
+      this.showToast(`Message trimmed to ${MAX_MESSAGE_TEXT_LENGTH.toLocaleString()} characters.`);
+    }
     const msg = this.engine.sendChatMessage(text, reply, whisper);
     this.pushMessageToMemory(msg, false);
     this.scrollToBottom();
@@ -1205,7 +1213,7 @@ class RevChatApp {
       chips.push(`
         <span class="context-chip">
           <span>Reply to <b>@${escapeHtml(this.replyTo.senderName)}</b>: "${escapeHtml(
-            this.replyTo.text.slice(0, 40)
+            this.replyTo.text.slice(0, MAX_REPLY_PREVIEW_LENGTH)
           )}"</span>
           <button type="button" class="context-chip-close" id="btn-clear-reply" title="Cancel reply" aria-label="Cancel reply">${iconClose(12)}</button>
         </span>

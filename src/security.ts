@@ -1,6 +1,7 @@
 import { ChatMessage, MediaAttachment, MediaKind, P2PPacket, PacketType } from './types';
 
-export const MAX_MESSAGE_TEXT_LENGTH = 4_000;
+export const MAX_MESSAGE_TEXT_LENGTH = 20_000;
+export const MAX_REPLY_PREVIEW_LENGTH = 80;
 export const MAX_NICKNAME_LENGTH = 24;
 const MAX_ID_LENGTH = 64;
 export const MAX_PEERS_IN_ROOM = 32;
@@ -157,7 +158,7 @@ export function validateChatMessage(raw: unknown, fallbackRoomId: string): ChatM
     const r = m.replyTo as Record<string, unknown>;
     const rId = sanitizeId(r.id);
     const rSender = sanitizeString(r.senderName, MAX_NICKNAME_LENGTH);
-    const rText = sanitizeString(r.text, 120);
+    const rText = sanitizeString(r.text, MAX_REPLY_PREVIEW_LENGTH);
     if (rId && rSender && rText) {
       replyTo = { id: rId, senderName: rSender, text: rText };
     }

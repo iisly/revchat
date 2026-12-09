@@ -164,10 +164,14 @@ ${REVCHAT_ASCII_BANNER}</pre>
               <div class="help-cmd-row"><code>*italic*</code><span>Italic</span></div>
               <div class="help-cmd-row"><code>~~strike~~</code><span>Strikethrough</span></div>
               <div class="help-cmd-row"><code>||spoiler||</code><span>Spoiler</span></div>
+              <div class="help-cmd-row"><code># heading</code><span>Heading (#–####)</span></div>
+              <div class="help-cmd-row"><code>- / 1. list</code><span>Bullet / Numbered list</span></div>
+              <div class="help-cmd-row"><code>---</code><span>Divider</span></div>
               <div class="help-cmd-row"><code>| a | b |</code><span>Table</span></div>
               <div class="help-cmd-row"><code>\`code\`</code><span>Inline code</span></div>
               <div class="help-cmd-row"><code>\`\`\`block\`\`\`</code><span>Code block</span></div>
               <div class="help-cmd-row"><code>&gt; quote</code><span>Blockquote</span></div>
+              <div class="help-cmd-row"><code>[text](url)</code><span>Markdown link</span></div>
               <div class="help-cmd-row"><code>@name / @me</code><span>Mention</span></div>
               <div class="help-cmd-row"><code>https://...</code><span>Auto link</span></div>
             </div>

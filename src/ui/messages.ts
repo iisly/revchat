@@ -1,6 +1,7 @@
 import { REACTION_EMOJIS } from '../commands';
 import { escapeAttr, escapeHtml, formatMessageBody } from '../markdown';
 import { canOpenFileInBrowser, formatFileSize } from '../media';
+import { MAX_REPLY_PREVIEW_LENGTH } from '../security';
 import { ChatMessage } from '../types';
 import {
   REVCHAT_ASCII_BANNER,
@@ -251,7 +252,7 @@ export function renderSingleMessageHtml(
           class="msg-action-link"
           data-reply-id="${escapeAttr(m.id)}"
           data-reply-sender="${escapeAttr(m.senderName)}"
-          data-reply-text="${escapeAttr((m.text || m.attachment?.name || 'attachment').slice(0, 80))}"
+          data-reply-text="${escapeAttr((m.text || m.attachment?.name || 'attachment').slice(0, MAX_REPLY_PREVIEW_LENGTH))}"
           title="Reply"
           aria-label="Reply"
         >${iconReply(16)}</button>
