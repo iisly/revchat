@@ -103,6 +103,85 @@ function matchOlItem(line: string): RegExpMatchArray | null {
   return line.match(/^\s*\d+\.\s+(.+)$/);
 }
 
+function replaceMarkdownLinks(
+  input: string,
+  renderLink: (label: string, url: string) => string
+): string {
+  let out = '';
+  let pos = 0;
+
+  while (pos < input.length) {
+    const openBracket = input.indexOf('[', pos);
+    if (openBracket === -1) {
+      out += input.slice(pos);
+      break;
+    }
+
+    const closeBracket = input.indexOf(']', openBracket + 1);
+    if (closeBracket === -1) {
+      out += input.slice(pos);
+      break;
+    }
+
+    const rawLabel = input.slice(openBracket + 1, closeBracket);
+    const innerBracket = rawLabel.indexOf('[');
+    if (innerBracket !== -1) {
+      const nextPos = openBracket + 1 + innerBracket;
+      out += input.slice(pos, nextPos);
+      pos = nextPos;
+      continue;
+    }
+
+    if (!rawLabel || rawLabel.includes('\n') || input[closeBracket + 1] !== '(') {
+      out += input.slice(pos, openBracket + 1);
+      pos = openBracket + 1;
+      continue;
+    }
+
+    const urlStart = closeBracket + 2;
+    const schemeLen = input.startsWith('https://', urlStart)
+      ? 8
+      : input.startsWith('http://', urlStart)
+        ? 7
+        : 0;
+    if (schemeLen === 0) {
+      out += input.slice(pos, openBracket + 1);
+      pos = openBracket + 1;
+      continue;
+    }
+
+    let j = urlStart;
+    let depth = 0;
+    let closeParen = -1;
+    while (j < input.length) {
+      const ch = input[j];
+      if (/[\s<>"'`\uE000\uE001]/.test(ch)) break;
+      if (ch === '(') {
+        depth++;
+      } else if (ch === ')') {
+        if (depth === 0) {
+          closeParen = j;
+          break;
+        }
+        depth--;
+      }
+      j++;
+    }
+
+    if (closeParen === -1 || closeParen - urlStart <= schemeLen) {
+      out += input.slice(pos, openBracket + 1);
+      pos = openBracket + 1;
+      continue;
+    }
+
+    const url = input.slice(urlStart, closeParen);
+    out += input.slice(pos, openBracket) + renderLink(rawLabel, url);
+    pos = closeParen + 1;
+  }
+
+  return out;
+}
+
 function applyInlineFormatting(input: string, myLower: string): string {
   let res = input;
   res = res.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
@@ -157,15 +236,12 @@ export function formatMessageBody(raw: string, myNickname?: string): string {
 
   const myLower = myNickname ? myNickname.toLowerCase() : '';
 
-  // 4a. Markdown links [text](https?://...)
-  safe = safe.replace(
-    /\[([^\]]+)\]\((https?:\/\/[^\s<>"'`)\uE000\uE001]+)\)/g,
-    (_m, label: string, url: string) => {
-      const renderedLabel = applyInlineFormatting(label, myLower);
-      const anchor = `<a href="${url}" title="${url}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">${renderedLabel}</a>`;
-      return stash(anchor);
-    }
-  );
+  // 4a. Markdown links [text](https?://...) with balanced parentheses
+  safe = replaceMarkdownLinks(safe, (label, url) => {
+    const renderedLabel = applyInlineFormatting(label, myLower);
+    const anchor = `<a href="${url}" title="${url}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">${renderedLabel}</a>`;
+    return stash(anchor);
+  });
 
   // 4b. Protect bare links before emphasis parsing so URLs with * or _ stay intact
   safe = safe.replace(/\b(https?:\/\/[^\s<>"'`\uE000\uE001]+)/g, (match) => {

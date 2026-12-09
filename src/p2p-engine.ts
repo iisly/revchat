@@ -32,7 +32,7 @@ import {
 } from './types';
 
 const APP_ID = 'revchat-p2p-v2';
-const SEEN_PACKET_LIMIT = 4000;
+const SEEN_ID_LIMIT = 4000;
 const TYPING_SAFETY_TIMEOUT_MS = 4000;
 const NAT_WARN_GRACE_MS = 4000;
 
@@ -91,9 +91,9 @@ export class P2PEngine {
   private roomUnsubs: Array<() => void> = [];
 
   private peers = new Map<string, PeerInfo>();
-  private incomingTransferToMsg = new Map<string, string>();
+  private incomingTransfers = new Map<string, { senderPeerId: string; isDm: boolean }>();
   private seenTransfers = new Set<string>();
-  private activeUploadAborts = new Map<string, AbortController>();
+  private activeUploads = new Map<string, { controller: AbortController; targetPeerId?: string }>();
 
   private signalingStatus: SignalingState['status'] = 'initializing';
   private natWarnedThisSession = false;
@@ -165,10 +165,10 @@ export class P2PEngine {
     this.clearNatWarnTimer();
     this.clearAllTyping();
 
-    for (const ctrl of this.activeUploadAborts.values()) {
-      ctrl.abort();
+    for (const upload of this.activeUploads.values()) {
+      upload.controller.abort();
     }
-    this.activeUploadAborts.clear();
+    this.activeUploads.clear();
 
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', this.onVisibilityChange);
@@ -202,17 +202,17 @@ export class P2PEngine {
     const gen = ++this.roomGen;
     this.leaveCall();
     this.broadcastLeaveSync();
-    for (const ctrl of this.activeUploadAborts.values()) {
-      ctrl.abort();
+    for (const upload of this.activeUploads.values()) {
+      upload.controller.abort();
     }
-    this.activeUploadAborts.clear();
+    this.activeUploads.clear();
 
     this.natWarnedThisSession = false;
     this.myTrysteroId = '';
     this.roomId = normalized;
     this.remoteStreams.clear();
     this.peers.clear();
-    this.incomingTransferToMsg.clear();
+    this.incomingTransfers.clear();
     this.seenTransfers.clear();
     this.clearAllTyping();
 
@@ -326,7 +326,7 @@ export class P2PEngine {
           if (ctx.byteLength > MAX_MEDIA_BYTES + 131_072) return false;
           const meta = this.parseMediaMeta(ctx.metadata);
           if (!meta) return false;
-          if (meta.targetPeerId && this.myTrysteroId && meta.targetPeerId !== this.myTrysteroId) {
+          if (meta.targetPeerId && (!this.myTrysteroId || meta.targetPeerId !== this.myTrysteroId)) {
             return false;
           }
           if (!this.rateLimiter.allow(ctx.peerId)) return false;
@@ -338,7 +338,9 @@ export class P2PEngine {
 
         mediaAction.onReceiveProgress((pct, ctx) => {
           const meta = this.parseMediaMeta(ctx.metadata);
-          if (!meta) return;
+          if (!meta || this.seenTransfers.has(meta.transferId)) return;
+          const incoming = this.incomingTransfers.get(meta.transferId);
+          if (!incoming || incoming.senderPeerId !== ctx.peerId) return;
           this.callbacks.onMediaProgress(meta.transferId, Math.round(pct * 100), 'receiving');
         }),
 
@@ -539,11 +541,28 @@ export class P2PEngine {
     if (this.seenPackets.has(packetId)) return true;
     this.seenPackets.add(packetId);
     this.seenPacketQueue.push(packetId);
-    if (this.seenPacketQueue.length > SEEN_PACKET_LIMIT) {
+    if (this.seenPacketQueue.length > SEEN_ID_LIMIT) {
       const oldest = this.seenPacketQueue.shift();
       if (oldest) this.seenPackets.delete(oldest);
     }
     return false;
+  }
+
+  private markTransferSeen(transferId: string): void {
+    this.seenTransfers.add(transferId);
+    if (this.seenTransfers.size > SEEN_ID_LIMIT) {
+      const oldest = this.seenTransfers.values().next().value;
+      if (oldest !== undefined) this.seenTransfers.delete(oldest);
+    }
+  }
+
+  private trackIncomingTransfer(transferId: string, senderPeerId: string, isDm: boolean): void {
+    if (this.incomingTransfers.has(transferId)) return;
+    this.incomingTransfers.set(transferId, { senderPeerId, isDm });
+    if (this.incomingTransfers.size > SEEN_ID_LIMIT) {
+      const oldest = this.incomingTransfers.keys().next().value;
+      if (oldest !== undefined) this.incomingTransfers.delete(oldest);
+    }
   }
 
   private streamMetadata() {
@@ -616,7 +635,7 @@ export class P2PEngine {
         const msg = validateChatMessage(msgObj, this.roomId);
         if (!msg) break;
         msg.senderId = senderPeerId;
-        if (msg.targetPeerId && this.myTrysteroId && msg.targetPeerId !== this.myTrysteroId) {
+        if (msg.targetPeerId && (!this.myTrysteroId || msg.targetPeerId !== this.myTrysteroId)) {
           break;
         }
 
@@ -657,12 +676,23 @@ export class P2PEngine {
       case 'MEDIA_CANCEL': {
         const transferId = sanitizeId(packet.payload?.transferId);
         if (!transferId) break;
-        const uploadAbort = this.activeUploadAborts.get(transferId);
-        if (uploadAbort) {
-          uploadAbort.abort();
-          this.activeUploadAborts.delete(transferId);
+        const activeUpload = this.activeUploads.get(transferId);
+        if (activeUpload) {
+          // Only allow the intended recipient of a 1:1 DM upload to cancel our outgoing upload
+          if (!activeUpload.targetPeerId || activeUpload.targetPeerId !== senderPeerId) {
+            break;
+          }
+          activeUpload.controller.abort();
+          this.activeUploads.delete(transferId);
+          this.callbacks.onMediaCanceled(transferId);
+          break;
         }
-        this.seenTransfers.add(transferId);
+
+        const incoming = this.incomingTransfers.get(transferId);
+        if (!incoming || incoming.senderPeerId !== senderPeerId) break;
+        if (this.seenTransfers.has(transferId)) break;
+
+        this.markTransferSeen(transferId);
         this.callbacks.onMediaCanceled(transferId);
         break;
       }
@@ -866,9 +896,9 @@ export class P2PEngine {
   }
 
   private ensurePlaceholderMediaMessage(meta: ActiveMediaMeta, senderPeerId: string): void {
-    if (this.incomingTransferToMsg.has(meta.transferId)) return;
+    if (this.incomingTransfers.has(meta.transferId)) return;
     const msgId = meta.transferId;
-    this.incomingTransferToMsg.set(meta.transferId, msgId);
+    this.trackIncomingTransfer(meta.transferId, senderPeerId, Boolean(meta.targetPeerId));
 
     const msg: ChatMessage = {
       id: msgId,
@@ -899,8 +929,11 @@ export class P2PEngine {
     meta: ActiveMediaMeta,
     senderPeerId: string
   ): void {
+    if (meta.targetPeerId && (!this.myTrysteroId || meta.targetPeerId !== this.myTrysteroId)) return;
+    const incoming = this.incomingTransfers.get(meta.transferId);
+    if (incoming && incoming.senderPeerId !== senderPeerId) return;
     if (this.seenTransfers.has(meta.transferId)) return;
-    this.seenTransfers.add(meta.transferId);
+    this.markTransferSeen(meta.transferId);
 
     if (rawBuf.byteLength > MAX_MEDIA_BYTES) {
       this.callbacks.onMediaCanceled(meta.transferId);
@@ -977,7 +1010,7 @@ export class P2PEngine {
 
     if (willStreamWebRtc && this.mediaAction) {
       const ctrl = new AbortController();
-      this.activeUploadAborts.set(transferId, ctrl);
+      this.activeUploads.set(transferId, { controller: ctrl, targetPeerId });
       const sendOpts: Parameters<typeof this.mediaAction.send>[1] = {
         metadata,
         signal: ctrl.signal,
@@ -989,11 +1022,11 @@ export class P2PEngine {
       void this.mediaAction
         .send(rawBuf, sendOpts)
         .then(() => {
-          this.activeUploadAborts.delete(transferId);
+          this.activeUploads.delete(transferId);
           this.callbacks.onMediaProgress(transferId, 100, 'sending');
         })
         .catch(() => {
-          this.activeUploadAborts.delete(transferId);
+          this.activeUploads.delete(transferId);
           if (ctrl.signal.aborted) return;
           this.callbacks.onMediaFailed(transferId);
         });
@@ -1003,13 +1036,29 @@ export class P2PEngine {
   }
 
   public cancelMediaTransfer(transferId: string): void {
-    const ctrl = this.activeUploadAborts.get(transferId);
-    if (ctrl) {
-      ctrl.abort();
-      this.activeUploadAborts.delete(transferId);
+    const activeUpload = this.activeUploads.get(transferId);
+    if (activeUpload) {
+      activeUpload.controller.abort();
+      this.activeUploads.delete(transferId);
+      if (activeUpload.targetPeerId) {
+        const packet = this.createBasePacket('MEDIA_CANCEL', { transferId });
+        this.sendRawUnicast(packet, activeUpload.targetPeerId);
+      } else {
+        this.sendPacketAll('MEDIA_CANCEL', { transferId });
+      }
+      this.callbacks.onMediaCanceled(transferId);
+      return;
     }
-    this.sendPacketAll('MEDIA_CANCEL', { transferId });
-    this.callbacks.onMediaCanceled(transferId);
+
+    const incoming = this.incomingTransfers.get(transferId);
+    if (incoming && !this.seenTransfers.has(transferId)) {
+      this.markTransferSeen(transferId);
+      if (incoming.isDm) {
+        const packet = this.createBasePacket('MEDIA_CANCEL', { transferId });
+        this.sendRawUnicast(packet, incoming.senderPeerId);
+      }
+      this.callbacks.onMediaCanceled(transferId);
+    }
   }
 
   public sendTyping(isTyping: boolean): void {

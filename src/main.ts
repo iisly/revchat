@@ -130,6 +130,7 @@ class RevChatApp {
     this.profile = createSessionProfile();
     this.fontSizePx = clampFontSize(this.profile.fontSize || DEFAULT_FONT_SIZE);
     this.applyTheme(false);
+    this.setupThemeMediaListener();
     this.setFontSize(this.fontSizePx, false);
 
     this.roomId = parseRoomFromUrl(window.location.href);
@@ -349,16 +350,29 @@ class RevChatApp {
     updateHeight();
   }
 
-  private applyTheme(save = true): void {
+  private getResolvedTheme(): 'dark' | 'light' {
     if (this.profile.theme === 'auto') {
-      this.profile.theme = window.matchMedia('(prefers-color-scheme: dark)').matches
-        ? 'dark'
-        : 'light';
+      return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
     }
-    document.documentElement.setAttribute('data-theme', this.profile.theme);
+    return this.profile.theme;
+  }
+
+  private setupThemeMediaListener(): void {
+    if (typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    mq.addEventListener('change', () => {
+      if (this.profile.theme !== 'auto') return;
+      this.applyTheme(false);
+      this.syncThemeButtonDOM();
+    });
+  }
+
+  private applyTheme(save = true): void {
+    const resolved = this.getResolvedTheme();
+    document.documentElement.setAttribute('data-theme', resolved);
     const themeMeta = document.querySelector('meta[name="theme-color"]');
     if (themeMeta) {
-      themeMeta.setAttribute('content', this.profile.theme === 'dark' ? '#181818' : '#f5f5f5');
+      themeMeta.setAttribute('content', resolved === 'dark' ? '#181818' : '#f5f5f5');
     }
     if (save) saveSessionProfile(this.profile);
   }
@@ -366,16 +380,15 @@ class RevChatApp {
   private syncThemeButtonDOM(): void {
     const themeBtn = this.root.querySelector('#btn-theme');
     if (!themeBtn) return;
-    const isDark = this.profile.theme === 'dark';
+    const isDark = this.getResolvedTheme() === 'dark';
     themeBtn.innerHTML = isDark ? iconSun(18) : iconMoon(18);
     const label = isDark ? 'Switch to light theme' : 'Switch to dark theme';
     themeBtn.setAttribute('title', label);
     themeBtn.setAttribute('aria-label', label);
   }
 
-  private setTheme(target?: 'dark' | 'light', showBanner = false): void {
-    const current =
-      document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+  private setTheme(target?: 'dark' | 'light' | 'auto', showBanner = false): void {
+    const current = this.getResolvedTheme();
     const next = target || (current === 'dark' ? 'light' : 'dark');
     this.profile.theme = next;
     this.applyTheme(true);
@@ -550,6 +563,7 @@ class RevChatApp {
       onMediaCanceled: (transferId) => {
         const msg = this.messageMap.get(transferId);
         if (!msg?.attachment) return;
+        if (msg.attachment.status !== 'sending' && msg.attachment.status !== 'receiving') return;
         msg.attachment.status = 'canceled';
         this.rerenderSingleMessageRow(transferId);
       },
@@ -781,7 +795,8 @@ class RevChatApp {
       }
       case '/theme': {
         const arg = argStr.toLowerCase();
-        const target = arg === 'dark' || arg === 'light' ? arg : undefined;
+        const target =
+          arg === 'dark' || arg === 'light' || arg === 'auto' ? arg : undefined;
         this.setTheme(target, true);
         return true;
       }
@@ -973,6 +988,7 @@ class RevChatApp {
     const prevStream = this.root.querySelector('#message-stream') as HTMLElement | null;
     const prevScrollTop = prevStream ? prevStream.scrollTop : null;
     const wasAtBottom = this.isAtBottom;
+    const isDark = this.getResolvedTheme() === 'dark';
 
     this.root.innerHTML = `
       <div class="layout">
@@ -1043,9 +1059,9 @@ class RevChatApp {
                 type="button"
                 class="small icon-btn"
                 id="btn-theme"
-                title="${this.profile.theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}"
-                aria-label="${this.profile.theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}"
-              >${this.profile.theme === 'dark' ? iconSun(18) : iconMoon(18)}</button>
+                title="${isDark ? 'Switch to light theme' : 'Switch to dark theme'}"
+                aria-label="${isDark ? 'Switch to light theme' : 'Switch to dark theme'}"
+              >${isDark ? iconSun(18) : iconMoon(18)}</button>
               <button type="button" class="small icon-btn" id="btn-help" title="Guide & Commands" aria-label="Guide & Commands">${iconHelp(18)}</button>
             </div>
           </div>

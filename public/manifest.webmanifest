@@ -1,7 +1,7 @@
 {
-  "name": "revchat — Ephemeral P2P Chat",
+  "name": "revchat",
   "short_name": "revchat",
-  "description": "Minimal, hostless, ephemeral peer-to-peer chat, file sharing, and WebRTC calls.",
+  "description": "Minimal, ephemeral P2P web chat.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

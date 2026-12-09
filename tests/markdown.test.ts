@@ -107,6 +107,28 @@ describe('markdown module', () => {
     expect(html).toContain('and [bad](javascript:alert(1))');
   });
 
+  it('handles balanced parentheses and preceding brackets in markdown links', () => {
+    const wikiUrl = 'https://en.wikipedia.org/wiki/Python_(programming_language)';
+    const wikiHtml = formatMessageBody(`[Python](${wikiUrl})`);
+    expect(wikiHtml).toBe(
+      `<a href="${wikiUrl}" title="${wikiUrl}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Python</a>`
+    );
+
+    const wrappedHtml = formatMessageBody(`(see [Python](${wikiUrl}))`);
+    expect(wrappedHtml).toBe(
+      `(see <a href="${wikiUrl}" title="${wikiUrl}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Python</a>)`
+    );
+
+    const nestedUrl = 'https://example.com/a(b(c))';
+    const nestedHtml = formatMessageBody(`[Doc](${nestedUrl})`);
+    expect(nestedHtml).toContain(`href="${nestedUrl}"`);
+
+    const bracketHtml = formatMessageBody('[note [ok](https://example.com/ok)');
+    expect(bracketHtml).toBe(
+      '[note <a href="https://example.com/ok" title="https://example.com/ok" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">ok</a>'
+    );
+  });
+
   it('recovers AI-pasted tables with <br> line breaks and trailing pipes on following lines', () => {
     const md = [
       '| Event | Tahoe | Reno |',
