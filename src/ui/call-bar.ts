@@ -93,7 +93,9 @@ export class CallDockController {
   private readonly onFullscreenChange = (): void => {
     const fsEl = this.getFullscreenTileElement();
     if (fsEl && this.uiSlotEl?.contains(fsEl) && fsEl.classList.contains('call-tile')) {
-      this.attachFullscreenHud(fsEl);
+      if (this.activeFsTileEl !== fsEl) {
+        this.attachFullscreenHud(fsEl);
+      }
     } else {
       this.clearFullscreenHud();
       if (this.pendingFullscreenRerender && this.lastContainer && this.lastState && this.lastCallbacks) {
@@ -173,7 +175,7 @@ export class CallDockController {
     for (const fn of this.fsHudCleanups) fn();
     this.fsHudCleanups = [];
     if (this.activeFsTileEl) {
-      this.activeFsTileEl.classList.remove('fs-hud-visible');
+      this.activeFsTileEl.classList.remove('fs-hud-visible', 'is-fullscreen');
       this.activeFsTileEl = null;
     }
   }
@@ -197,12 +199,15 @@ export class CallDockController {
   private attachFullscreenHud(tileEl: HTMLElement): void {
     this.clearFullscreenHud();
     this.activeFsTileEl = tileEl;
+    tileEl.classList.add('is-fullscreen');
     this.showFullscreenHud(tileEl);
 
-    const onMouseMove = () => {
+    const onWakeMove = () => {
+      if (this.activeFsTileEl !== tileEl) return;
       this.showFullscreenHud(tileEl);
     };
     const onPointerDown = (e: PointerEvent) => {
+      if (this.activeFsTileEl !== tileEl) return;
       const target = e.target as HTMLElement | null;
       if (e.pointerType === 'touch' && !target?.closest('.tile-tool-btn')) {
         if (tileEl.classList.contains('fs-hud-visible')) {
@@ -219,17 +224,22 @@ export class CallDockController {
       this.showFullscreenHud(tileEl);
     };
     const onKeyDown = () => {
+      if (this.activeFsTileEl !== tileEl) return;
       this.showFullscreenHud(tileEl);
     };
 
-    tileEl.addEventListener('mousemove', onMouseMove);
-    tileEl.addEventListener('pointerdown', onPointerDown);
-    tileEl.addEventListener('keydown', onKeyDown);
-    this.fsHudCleanups.push(() => {
-      tileEl.removeEventListener('mousemove', onMouseMove);
-      tileEl.removeEventListener('pointerdown', onPointerDown);
-      tileEl.removeEventListener('keydown', onKeyDown);
-    });
+    if (typeof document !== 'undefined') {
+      document.addEventListener('pointermove', onWakeMove);
+      document.addEventListener('mousemove', onWakeMove);
+      document.addEventListener('pointerdown', onPointerDown);
+      document.addEventListener('keydown', onKeyDown);
+      this.fsHudCleanups.push(() => {
+        document.removeEventListener('pointermove', onWakeMove);
+        document.removeEventListener('mousemove', onWakeMove);
+        document.removeEventListener('pointerdown', onPointerDown);
+        document.removeEventListener('keydown', onKeyDown);
+      });
+    }
   }
 
   private clearSelfPreviewStream(): void {
@@ -498,7 +508,16 @@ export class CallDockController {
       return;
     }
     if (tileEl?.requestFullscreen) {
-      void tileEl.requestFullscreen().catch(() => {});
+      void tileEl
+        .requestFullscreen()
+        .then(() => {
+          const fsEl = this.getFullscreenTileElement();
+          if (fsEl === tileEl && this.activeFsTileEl !== tileEl) {
+            this.attachFullscreenHud(tileEl);
+            if (this.uiSlotEl) this.syncFullscreenButtons(this.uiSlotEl);
+          }
+        })
+        .catch(() => {});
       return;
     }
     const anyTile = tileEl as any;

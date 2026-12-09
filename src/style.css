@@ -2192,7 +2192,8 @@ button.danger:hover {
 .call-tile.pinned video,
 .call-tile.single-tile video,
 .call-tile.screen-tile video,
-.call-tile:fullscreen video {
+.call-tile:fullscreen video,
+.call-tile.is-fullscreen video {
   object-fit: contain;
 }
 
@@ -2208,10 +2209,14 @@ button.danger:hover {
   transition: opacity 0.14s ease;
 }
 
-.call-tile:not(:fullscreen):hover .call-tile-tools,
-.call-tile:not(:fullscreen):focus-within .call-tile-tools {
+.call-tile:not(.is-fullscreen):hover .call-tile-tools,
+.call-tile:not(.is-fullscreen):focus-within .call-tile-tools {
   opacity: 1;
   pointer-events: auto;
+}
+
+.call-tile.is-fullscreen [data-focus-tile] {
+  display: none;
 }
 
 .call-tile:fullscreen [data-focus-tile] {
@@ -2284,10 +2289,6 @@ button.danger:hover {
   border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: var(--radius-sm);
   overflow: hidden;
-  cursor: default;
-}
-
-.call-tile.clickable {
   cursor: pointer;
 }
 
@@ -2308,7 +2309,8 @@ button.danger:hover {
   padding: 5px 8px;
 }
 
-.call-tile:fullscreen {
+.call-tile:fullscreen,
+.call-tile.is-fullscreen {
   width: 100vw;
   height: 100vh;
   max-height: none;
@@ -2318,38 +2320,36 @@ button.danger:hover {
   background: #000000;
 }
 
-.call-tile:fullscreen .call-tile-tools,
-.call-tile:-webkit-full-screen .call-tile-tools {
+.call-tile.is-fullscreen .call-tile-tools {
   top: 12px;
   right: 12px;
+  z-index: 10;
   opacity: 0;
   pointer-events: none;
+  transform: translateZ(0);
   transition: opacity 0.2s ease;
 }
 
-.call-tile:fullscreen .call-tile-label,
-.call-tile:-webkit-full-screen .call-tile-label {
+.call-tile.is-fullscreen .call-tile-label {
   bottom: 12px;
   left: 12px;
+  z-index: 10;
   opacity: 0;
+  transform: translateZ(0);
   transition: opacity 0.2s ease;
 }
 
-.call-tile:fullscreen.fs-hud-visible .call-tile-tools,
-.call-tile:-webkit-full-screen.fs-hud-visible .call-tile-tools,
-.call-tile:fullscreen .call-tile-tools:hover,
-.call-tile:-webkit-full-screen .call-tile-tools:hover {
+.call-tile.is-fullscreen.fs-hud-visible .call-tile-tools,
+.call-tile.is-fullscreen .call-tile-tools:hover {
   opacity: 1;
   pointer-events: auto;
 }
 
-.call-tile:fullscreen.fs-hud-visible .call-tile-label,
-.call-tile:-webkit-full-screen.fs-hud-visible .call-tile-label {
+.call-tile.is-fullscreen.fs-hud-visible .call-tile-label {
   opacity: 1;
 }
 
-.call-tile:fullscreen:not(.fs-hud-visible),
-.call-tile:-webkit-full-screen:not(.fs-hud-visible) {
+.call-tile.is-fullscreen:not(.fs-hud-visible) {
   cursor: none;
 }
 
@@ -2695,7 +2695,7 @@ button.danger:hover {
     min-height: 30px;
   }
 
-  .call-tile:not(:fullscreen) .call-tile-tools {
+  .call-tile:not(.is-fullscreen) .call-tile-tools {
     opacity: 1;
     pointer-events: auto;
   }
