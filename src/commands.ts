@@ -20,13 +20,13 @@ export const REACTION_EMOJIS = ALLOWED_REACTIONS;
 const EIGHT_BALL_ANSWERS = [
   'It is certain.',
   'Without a doubt.',
-  'Yes — definitely.',
+  'Yes, definitely.',
   'Most likely.',
   'Outlook good.',
   'Ask again later.',
   'Better not tell you now.',
   'Cannot predict now.',
-  'Don’t count on it.',
+  "Don't count on it.",
   'My reply is no.',
   'Very doubtful.',
 ];

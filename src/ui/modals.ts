@@ -126,7 +126,7 @@ ${REVCHAT_ASCII_BANNER}</pre>
             <div class="help-section-title">How to Chat</div>
             <div class="help-guide-card">
               <div class="help-guide-lead">
-                <b>Direct P2P chat — no accounts, no servers, no logs.</b>
+                <b>Direct P2P chat. No accounts, no servers, no logs.</b>
               </div>
               <div class="help-guide-steps">
                 <div class="help-step-item">
@@ -164,7 +164,7 @@ ${REVCHAT_ASCII_BANNER}</pre>
               <div class="help-cmd-row"><code>*italic*</code><span>Italic</span></div>
               <div class="help-cmd-row"><code>~~strike~~</code><span>Strikethrough</span></div>
               <div class="help-cmd-row"><code>||spoiler||</code><span>Spoiler</span></div>
-              <div class="help-cmd-row"><code># heading</code><span>Heading (#–####)</span></div>
+              <div class="help-cmd-row"><code># heading</code><span>Heading (#-####)</span></div>
               <div class="help-cmd-row"><code>- / 1. list</code><span>Bullet / Numbered list</span></div>
               <div class="help-cmd-row"><code>---</code><span>Divider</span></div>
               <div class="help-cmd-row"><code>| a | b |</code><span>Table</span></div>

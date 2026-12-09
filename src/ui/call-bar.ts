@@ -678,7 +678,7 @@ export class CallDockController {
         ? 'Theater view'
         : extraClass.includes('single-tile')
           ? 'Double-click to expand'
-          : 'Click to pin • Double-click to expand';
+          : 'Click to pin · Double-click to expand';
     const toolsHtml = isSelfScreen
       ? ''
       : `

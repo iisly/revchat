@@ -108,7 +108,7 @@ function renderAttachmentHtml(m: ChatMessage): string {
     return `
       <div class="msg-media-box">
         <video src="${safeUrl}" class="msg-media-video" controls playsinline preload="metadata"></video>
-        <div class="msg-media-caption">${safeName} • ${sizeLabel}</div>
+        <div class="msg-media-caption">${safeName} · ${sizeLabel}</div>
       </div>
     `;
   }

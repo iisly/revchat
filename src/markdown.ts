@@ -123,7 +123,7 @@ function applyInlineFormatting(input: string, myLower: string): string {
  * Tokenizer-based formatter:
  * 1. Protects fenced code blocks (```...```) and inline code (`...`) before escaping/inline rules.
  * 2. Escapes HTML safely.
- * 3. Renders tables (| a | b |), headings (#–####), dividers (---), lists (- / 1.),
+ * 3. Renders tables (| a | b |), headings (#-####), dividers (---), lists (- / 1.),
  *    blockquotes (> ...), Markdown & bare https?:// links (protected from emphasis mangling),
  *    **bold**, *italic*, ~~strike~~, ||spoiler||, and @mentions.
  */

@@ -139,8 +139,8 @@ export class NotificationManager {
     if (typeof document === 'undefined') return;
     const hasUnread = this.unreadCount > 0;
     const nextTitle = hasUnread
-      ? `(${this.unreadCount}) #${this.roomId} — revchat`
-      : `#${this.roomId} — revchat`;
+      ? `(${this.unreadCount}) #${this.roomId}: revchat`
+      : `#${this.roomId}: revchat`;
     if (nextTitle !== this.lastTitle) {
       document.title = nextTitle;
       this.lastTitle = nextTitle;

@@ -183,7 +183,7 @@ export class ComposerController {
             const sizeStr = formatFileSize(item.size);
             if (item.isImage && item.previewUrl) {
               return `
-                <div class="staged-item staged-image" role="listitem" title="${escapeAttr(`${item.name} • ${sizeStr}`)}">
+                <div class="staged-item staged-image" role="listitem" title="${escapeAttr(`${item.name} · ${sizeStr}`)}">
                   <img
                     src="${escapeAttr(item.previewUrl)}"
                     alt="${safeAttrName}"
@@ -201,7 +201,7 @@ export class ComposerController {
               `;
             }
             return `
-              <div class="staged-item staged-file" role="listitem" title="${escapeAttr(`${item.name} • ${sizeStr}`)}">
+              <div class="staged-item staged-file" role="listitem" title="${escapeAttr(`${item.name} · ${sizeStr}`)}">
                 <span class="staged-file-icon" aria-hidden="true">${iconPaperclip(14)}</span>
                 <span class="staged-file-meta">
                   <span class="staged-file-name">${safeName}</span>
@@ -523,9 +523,9 @@ export class ComposerController {
               <div class="game-card">
                 <div class="game-card-head">🎲 DICE</div>
                 <div class="game-seg-row">
-                  <button type="button" class="small" data-cmd="/roll 6">1–6</button>
-                  <button type="button" class="small" data-cmd="/roll 10">1–10</button>
-                  <button type="button" class="small" data-cmd="/roll 100">1–100</button>
+                  <button type="button" class="small" data-cmd="/roll 6">1-6</button>
+                  <button type="button" class="small" data-cmd="/roll 10">1-10</button>
+                  <button type="button" class="small" data-cmd="/roll 100">1-100</button>
                 </div>
               </div>
               <div class="game-card">

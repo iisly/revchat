@@ -944,7 +944,7 @@ class RevChatApp {
           this.showToast(err?.message || 'Could not enable camera.');
         }
       } else {
-        this.showToast('Already in call — use the call bar controls.');
+        this.showToast('Already in call. Use the call bar controls.');
       }
       return;
     }
@@ -1804,7 +1804,7 @@ class RevChatApp {
       <div class="slash-menu" id="slash-menu">
         <div class="slash-menu-header">
           <span>Slash Commands (${matches.length})</span>
-          <span>↑↓ Navigate • Tab/Enter Select</span>
+          <span>↑↓ Navigate · Tab/Enter Select</span>
         </div>
         ${matches
           .map(
@@ -1874,7 +1874,7 @@ class RevChatApp {
       <div class="slash-menu mention-menu" id="mention-menu">
         <div class="slash-menu-header">
           <span>Mentions (${matches.length})</span>
-          <span>↑↓ Navigate • Tab/Enter Select</span>
+          <span>↑↓ Navigate · Tab/Enter Select</span>
         </div>
         ${matches
           .map(
