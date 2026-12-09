@@ -20,7 +20,6 @@ import {
   BlobUrlRegistry,
   MAX_MEDIA_BYTES,
   classifyMime,
-  compressImageIfNeeded,
   extractClipboardFiles,
   inferMimeFromFilename,
   resolveTextBlobMime,
@@ -859,21 +858,10 @@ class RevChatApp {
         this.showToast(`Skipped empty file: ${file.name}`);
         continue;
       }
-      let blobToSend: Blob = file;
       let mime = file.type || inferMimeFromFilename(file.name);
-      let kind = classifyMime(mime, file.name);
+      const kind = classifyMime(mime, file.name);
 
-      if (kind === 'image') {
-        const compressed = await compressImageIfNeeded(file);
-        if (this.roomId !== ctx.roomId) return;
-        blobToSend = compressed.blob;
-        mime = compressed.mimeType;
-        if (!compressed.canRenderAsImage) {
-          kind = 'file';
-        }
-      }
-
-      const stableBytes = await blobToSend.arrayBuffer();
+      const stableBytes = await file.arrayBuffer();
       if (this.roomId !== ctx.roomId) return;
       if (
         ctx.whisperTarget &&

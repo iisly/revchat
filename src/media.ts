@@ -1,8 +1,6 @@
 import { MediaKind } from './types';
 
 export { MAX_MEDIA_BYTES } from './security';
-const IMAGE_COMPRESS_THRESHOLD = 3_000_000;
-const MAX_IMAGE_DIM = 1920;
 export const MAX_VOICE_SECONDS = 180;
 
 const EXT_MIME_MAP: Record<string, string> = {
@@ -124,12 +122,13 @@ export function normalizePastedFile(file: File): File {
 }
 
 export function classifyMime(mimeType: string, filename = ''): MediaKind {
-  const mime = mimeType.toLowerCase();
+  const mime = mimeType.toLowerCase().split(';')[0].trim();
+  if (mime === 'image/heic' || mime === 'image/heif') return 'file';
   if (mime.startsWith('image/')) return 'image';
   if (mime.startsWith('video/')) return 'video';
   if (mime.startsWith('audio/')) return 'audio';
   const ext = filename.toLowerCase().split('.').pop() || '';
-  if (['jpg', 'jpeg', 'jfif', 'png', 'gif', 'webp', 'avif', 'bmp', 'ico', 'svg', 'heic', 'heif'].includes(ext)) {
+  if (['jpg', 'jpeg', 'jfif', 'png', 'gif', 'webp', 'avif', 'bmp', 'ico', 'svg'].includes(ext)) {
     return 'image';
   }
   if (['mp4', 'webm', 'mov', 'm4v'].includes(ext)) return 'video';
@@ -148,51 +147,6 @@ export function formatDuration(seconds: number): string {
   const mins = Math.floor(s / 60);
   const rem = s % 60;
   return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
-}
-
-export async function compressImageIfNeeded(
-  file: File
-): Promise<{ blob: Blob; mimeType: string; canRenderAsImage: boolean }> {
-  const mime = (file.type || inferMimeFromFilename(file.name) || 'image/jpeg').toLowerCase();
-  const isHeic = mime === 'image/heic' || mime === 'image/heif';
-  if (
-    !isHeic &&
-    (file.size <= IMAGE_COMPRESS_THRESHOLD ||
-      mime === 'image/gif' ||
-      mime === 'image/svg+xml' ||
-      !mime.startsWith('image/'))
-  ) {
-    return { blob: file, mimeType: mime, canRenderAsImage: true };
-  }
-
-  try {
-    const bitmap = await createImageBitmap(file);
-    const scale = Math.min(1, MAX_IMAGE_DIM / Math.max(bitmap.width, bitmap.height));
-    const width = Math.max(1, Math.round(bitmap.width * scale));
-    const height = Math.max(1, Math.round(bitmap.height * scale));
-
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      bitmap.close();
-      return { blob: file, mimeType: mime, canRenderAsImage: !isHeic };
-    }
-    ctx.drawImage(bitmap, 0, 0, width, height);
-    bitmap.close();
-
-    const outMime = mime === 'image/png' ? 'image/webp' : 'image/jpeg';
-    const outBlob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob((b) => resolve(b), outMime, 0.82)
-    );
-    if (outBlob && (isHeic || outBlob.size < file.size)) {
-      return { blob: outBlob, mimeType: outMime, canRenderAsImage: true };
-    }
-  } catch {
-    // Fallback cleanly to original file on unsupported bitmap formats (e.g. HEIC)
-  }
-  return { blob: file, mimeType: mime, canRenderAsImage: !isHeic };
 }
 
 /**

@@ -11,9 +11,6 @@ export function escapeAttr(str: string): string {
   return escapeHtml(str);
 }
 
-const MAX_TABLE_COLS = 12;
-const MAX_TABLE_ROWS = 50;
-
 type TableAlign = 'left' | 'center' | 'right';
 
 function lineStartsWithPipe(line: string): boolean {
@@ -72,7 +69,7 @@ function splitTableRow(line: string): string[] {
 }
 
 function parseTableSeparator(line: string, expectedCols: number): TableAlign[] | null {
-  if (expectedCols < 1 || expectedCols > MAX_TABLE_COLS) return null;
+  if (expectedCols < 1) return null;
   const cells = splitTableRow(line);
   if (cells.length !== expectedCols) return null;
 
@@ -217,7 +214,7 @@ export function formatMessageBody(raw: string, myNickname?: string): string {
     const line = lines[i];
     const headerCells = i + 1 < lines.length ? splitTableRow(line) : [];
     const aligns =
-      headerCells.length >= 1 && headerCells.length <= MAX_TABLE_COLS
+      headerCells.length >= 1
         ? parseTableSeparator(lines[i + 1], headerCells.length)
         : null;
 
@@ -225,7 +222,7 @@ export function formatMessageBody(raw: string, myNickname?: string): string {
       flushAllBlocks();
       i += 2;
       const bodyRows: string[][] = [];
-      while (i < lines.length && bodyRows.length < MAX_TABLE_ROWS) {
+      while (i < lines.length) {
         const startLine = lines[i];
         if (!startLine.trim() || !startLine.includes('|') || startLine.startsWith('&gt;')) {
           break;

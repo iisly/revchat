@@ -14,7 +14,7 @@ Minimal, ephemeral P2P web chat.
 - **Hostless P2P Mesh**: Connects peers directly via WebRTC (`trystero` over multi-relay Nostr signaling) — no central chat server, no database, and zero server logs.
 - **Encrypted Peer-to-Peer Transport**: All chat messages, files, and media streams travel directly between peers over WebRTC's built-in DTLS/SRTP encryption.
 - **Instant Room Join**: Enter `#LOBBY`, type any shared room code, or generate a `RANDOM` room code and share the URL hash link (`#room=...`) or scannable QR code via **INVITE**.
-- **P2P Media & Voice Notes**: Send files, auto-compressed images, videos, and recorded voice notes up to 25 MB with progress tracking and cancellation. Open `.pdf` and `.txt` attachments directly in-browser with UTF-8/CP949 charset auto-detection.
+- **P2P Media & Voice Notes**: Send files, images, videos, and recorded voice notes up to 25 MB with progress tracking and cancellation. Open `.pdf` and `.txt` attachments directly in-browser with UTF-8/CP949 charset auto-detection.
 - **WebRTC Room Calls**: Built-in audio/video calls, camera toggle/flip, screen sharing, theater/fullscreen view, volume control, and a persistent remote audio pool.
 
 ## How It Works

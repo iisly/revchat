@@ -108,7 +108,7 @@ export class ComposerController {
       }
       const mime = file.type || inferMimeFromFilename(file.name);
       const kind = classifyMime(mime, file.name);
-      if (kind !== 'image' && file.size > MAX_MEDIA_BYTES) {
+      if (file.size > MAX_MEDIA_BYTES) {
         this.callbacks.onToast(`${file.name} exceeds 25 MB limit.`);
         continue;
       }

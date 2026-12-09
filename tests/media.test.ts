@@ -26,6 +26,8 @@ describe('media classification and file helpers', () => {
   it('classifies media kinds accurately even with generic MIME types', () => {
     expect(classifyMime('image/png', 'shot.png')).toBe('image');
     expect(classifyMime('application/octet-stream', 'photo.jfif')).toBe('image');
+    expect(classifyMime('image/heic', 'iphone.heic')).toBe('file');
+    expect(classifyMime('application/octet-stream', 'photo.heif')).toBe('file');
     expect(classifyMime('video/mp4', 'clip.mp4')).toBe('video');
     expect(classifyMime('audio/ogg', 'note.opus')).toBe('audio');
     expect(classifyMime('application/pdf', 'spec.pdf')).toBe('file');
