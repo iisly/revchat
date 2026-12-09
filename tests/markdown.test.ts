@@ -41,4 +41,33 @@ describe('markdown module', () => {
     expect(html).toContain('<span class="chat-mention mention-me">@Alice</span>');
     expect(html).toContain('<span class="chat-mention">@Bob</span>');
   });
+
+  it('renders spoilers safely while preserving code and ignoring empty ||||', () => {
+    const html = formatMessageBody('||**secret** https://example.com|| and `||raw||` and ||||');
+    expect(html).toContain(
+      '<span class="msg-spoiler" role="button" tabindex="0" aria-label="Reveal spoiler"><strong>secret</strong> <a href="https://example.com" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">https://example.com</a></span>'
+    );
+    expect(html).toContain('<code class="msg-inline-code">||raw||</code>');
+    expect(html).toContain('and ||||');
+  });
+
+  it('renders GFM tables with column alignments, inline formatting, and XSS escaping', () => {
+    const md = [
+      '| Name | Score | Ratio |',
+      '| :--- | :---: | ---: |',
+      '| **Alice** | `a | b` | ||100%|| |',
+      '| <img onerror=1> | ok | 50% |',
+    ].join('\n');
+    const html = formatMessageBody(md);
+    expect(html).toContain('<div class="msg-table-wrap"><table class="msg-table"><thead><tr>');
+    expect(html).toContain('<th>Name</th><th class="align-center">Score</th><th class="align-right">Ratio</th>');
+    expect(html).toContain('<td><strong>Alice</strong></td>');
+    expect(html).toContain('<td class="align-center"><code class="msg-inline-code">a | b</code></td>');
+    expect(html).toContain('<td class="align-right"><span class="msg-spoiler"');
+    expect(html).toContain('<td>&lt;img onerror=1&gt;</td>');
+    expect(html).not.toContain('\n');
+
+    const plain = formatMessageBody('| just pipes | not a table |');
+    expect(plain).toBe('| just pipes | not a table |');
+  });
 });

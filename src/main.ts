@@ -1955,6 +1955,16 @@ class RevChatApp {
         });
       }
 
+      const spoilerEl = targetEl.closest('.msg-spoiler') as HTMLElement | null;
+      if (spoilerEl && !spoilerEl.classList.contains('revealed')) {
+        e.preventDefault();
+        spoilerEl.classList.add('revealed');
+        spoilerEl.removeAttribute('role');
+        spoilerEl.removeAttribute('tabindex');
+        spoilerEl.removeAttribute('aria-label');
+        return;
+      }
+
       if (targetEl.closest('#btn-empty-copy-room')) {
         void copyTextToClipboard(this.getInviteUrl()).then((ok) =>
           this.showToast(ok ? 'Invite link copied' : 'Could not copy invite link')
@@ -2054,7 +2064,7 @@ class RevChatApp {
       if (!window.matchMedia('(hover: hover)').matches) {
         if (
           targetEl.closest(
-            'button, a, video, audio, [data-lightbox-url], .reaction-picker, .msg-toolbar'
+            'button, a, video, audio, [data-lightbox-url], .reaction-picker, .msg-toolbar, .msg-spoiler'
           ) ||
           window.getSelection()?.toString()
         ) {
@@ -2068,6 +2078,19 @@ class RevChatApp {
         const wasOpen = row.classList.contains('toolbar-open');
         clearOpenToolbars();
         if (!wasOpen) row.classList.add('toolbar-open');
+      }
+    });
+
+    stream?.addEventListener('keydown', (e) => {
+      const ke = e as KeyboardEvent;
+      if (ke.key !== 'Enter' && ke.key !== ' ') return;
+      const spoilerEl = (ke.target as HTMLElement | null)?.closest('.msg-spoiler') as HTMLElement | null;
+      if (spoilerEl && !spoilerEl.classList.contains('revealed')) {
+        ke.preventDefault();
+        spoilerEl.classList.add('revealed');
+        spoilerEl.removeAttribute('role');
+        spoilerEl.removeAttribute('tabindex');
+        spoilerEl.removeAttribute('aria-label');
       }
     });
   }
