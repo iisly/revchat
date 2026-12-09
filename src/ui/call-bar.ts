@@ -2,7 +2,6 @@ import { escapeAttr, escapeHtml } from '../markdown';
 import { formatDuration } from '../media';
 import { PeerInfo, RemoteCallStream } from '../types';
 import {
-  iconClose,
   iconExpand,
   iconEye,
   iconEyeOff,
@@ -14,6 +13,7 @@ import {
   iconPhone,
   iconPhoneOff,
   iconRefresh,
+  iconShrink,
   iconVideo,
   iconVideoOff,
   iconVolumeOff,
@@ -79,6 +79,11 @@ export class CallDockController {
   private videoTrackCleanups: Array<() => void> = [];
   private selfPreviewStream: MediaStream | null = null;
   private selfPreviewTrackId = '';
+  private pinClickTimer: number | null = null;
+  private fsHudTimer: number | null = null;
+  private fsHudCleanups: Array<() => void> = [];
+  private activeFsTileEl: HTMLElement | null = null;
+  private pendingFullscreenRerender = false;
 
   private readonly onVisibilityOrFocus = (): void => {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
@@ -86,6 +91,18 @@ export class CallDockController {
   };
 
   private readonly onFullscreenChange = (): void => {
+    const fsEl = this.getFullscreenTileElement();
+    if (fsEl && this.uiSlotEl?.contains(fsEl) && fsEl.classList.contains('call-tile')) {
+      this.attachFullscreenHud(fsEl);
+    } else {
+      this.clearFullscreenHud();
+      if (this.pendingFullscreenRerender && this.lastContainer && this.lastState && this.lastCallbacks) {
+        this.pendingFullscreenRerender = false;
+        this.lastRenderKey = '';
+        this.render(this.lastContainer, this.lastState, this.lastCallbacks);
+        return;
+      }
+    }
     if (this.uiSlotEl) {
       this.syncFullscreenButtons(this.uiSlotEl);
     }
@@ -136,6 +153,85 @@ export class CallDockController {
     this.videoTrackCleanups = [];
   }
 
+  private clearPinClickTimer(): void {
+    if (this.pinClickTimer !== null) {
+      clearTimeout(this.pinClickTimer);
+      this.pinClickTimer = null;
+    }
+  }
+
+  private getFullscreenTileElement(): HTMLElement | null {
+    if (typeof document === 'undefined') return null;
+    return (document.fullscreenElement || (document as any).webkitFullscreenElement || null) as HTMLElement | null;
+  }
+
+  private clearFullscreenHud(): void {
+    if (this.fsHudTimer !== null) {
+      clearTimeout(this.fsHudTimer);
+      this.fsHudTimer = null;
+    }
+    for (const fn of this.fsHudCleanups) fn();
+    this.fsHudCleanups = [];
+    if (this.activeFsTileEl) {
+      this.activeFsTileEl.classList.remove('fs-hud-visible');
+      this.activeFsTileEl = null;
+    }
+  }
+
+  private showFullscreenHud(tileEl: HTMLElement): void {
+    tileEl.classList.add('fs-hud-visible');
+    if (this.fsHudTimer !== null) {
+      clearTimeout(this.fsHudTimer);
+    }
+    this.fsHudTimer = window.setTimeout(() => {
+      this.fsHudTimer = null;
+      if (this.activeFsTileEl !== tileEl) return;
+      if (tileEl.querySelector('.call-tile-tools:hover')) {
+        this.showFullscreenHud(tileEl);
+        return;
+      }
+      tileEl.classList.remove('fs-hud-visible');
+    }, 2500);
+  }
+
+  private attachFullscreenHud(tileEl: HTMLElement): void {
+    this.clearFullscreenHud();
+    this.activeFsTileEl = tileEl;
+    this.showFullscreenHud(tileEl);
+
+    const onMouseMove = () => {
+      this.showFullscreenHud(tileEl);
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (e.pointerType === 'touch' && !target?.closest('.tile-tool-btn')) {
+        if (tileEl.classList.contains('fs-hud-visible')) {
+          if (this.fsHudTimer !== null) {
+            clearTimeout(this.fsHudTimer);
+            this.fsHudTimer = null;
+          }
+          tileEl.classList.remove('fs-hud-visible');
+        } else {
+          this.showFullscreenHud(tileEl);
+        }
+        return;
+      }
+      this.showFullscreenHud(tileEl);
+    };
+    const onKeyDown = () => {
+      this.showFullscreenHud(tileEl);
+    };
+
+    tileEl.addEventListener('mousemove', onMouseMove);
+    tileEl.addEventListener('pointerdown', onPointerDown);
+    tileEl.addEventListener('keydown', onKeyDown);
+    this.fsHudCleanups.push(() => {
+      tileEl.removeEventListener('mousemove', onMouseMove);
+      tileEl.removeEventListener('pointerdown', onPointerDown);
+      tileEl.removeEventListener('keydown', onKeyDown);
+    });
+  }
+
   private clearSelfPreviewStream(): void {
     this.selfPreviewStream = null;
     this.selfPreviewTrackId = '';
@@ -180,8 +276,11 @@ export class CallDockController {
     this.stopTimer();
     this.clearAudioPool();
     this.clearVideoTrackCleanups();
+    this.clearPinClickTimer();
+    this.clearFullscreenHud();
     this.clearVideoElements(this.uiSlotEl);
     this.clearSelfPreviewStream();
+    this.pendingFullscreenRerender = false;
     this.callStartedAt = null;
     this.pinnedPeerId = null;
     this.theaterPeerId = null;
@@ -208,6 +307,7 @@ export class CallDockController {
   }
 
   public exitTheaterIfActive(): boolean {
+    if (this.isNativeFullscreen()) return false;
     if (this.theaterPeerId === null) return false;
     this.theaterPeerId = null;
     this.lastRenderKey = '';
@@ -422,12 +522,6 @@ export class CallDockController {
       btn.setAttribute('aria-label', label);
       btn.innerHTML = isFs ? iconMinimize(16) : iconMaximize(16);
     });
-    const barBtn = slot.querySelector('#btn-call-fullscreen');
-    if (barBtn) {
-      barBtn.setAttribute('title', label);
-      barBtn.setAttribute('aria-label', label);
-      barBtn.innerHTML = isFs ? iconMinimize(16) : iconMaximize(16);
-    }
   }
 
   private resolvePeerNickname(peerId: string, fallback: string, state: CallDockState): string {
@@ -672,13 +766,6 @@ export class CallDockController {
     const isSelfScreen = v.isSelf && v.isScreenShare;
     const isFs = this.isNativeFullscreen();
     const fsLabel = isFs ? 'Exit fullscreen' : 'Fullscreen';
-    const title = isSelfScreen
-      ? 'Sharing your screen'
-      : isFocused
-        ? 'Theater view'
-        : extraClass.includes('single-tile')
-          ? 'Double-click to expand'
-          : 'Click to pin · Double-click to expand';
     const toolsHtml = isSelfScreen
       ? ''
       : `
@@ -689,7 +776,7 @@ export class CallDockController {
             data-focus-tile="${safeId}"
             title="${isFocused ? 'Exit theater mode (ESC)' : 'Theater mode'}"
             aria-label="${isFocused ? 'Exit theater mode' : 'Theater mode'}"
-          >${isFocused ? iconClose(16) : iconExpand(16)}</button>
+          >${isFocused ? iconShrink(16) : iconExpand(16)}</button>
           <button
             type="button"
             class="tile-tool-btn"
@@ -700,7 +787,7 @@ export class CallDockController {
         </div>
       `;
     return `
-      <div class="call-tile ${extraClass}" data-tile-id="${safeId}" title="${title}">
+      <div class="call-tile ${extraClass}" data-tile-id="${safeId}">
         <video data-video-id="${safeId}" autoplay playsinline muted></video>
         ${toolsHtml}
         <span class="call-tile-label" data-tile-label-id="${safeId}">${this.renderTileLabelInner(v)}</span>
@@ -849,7 +936,41 @@ export class CallDockController {
       this.resumeAllMedia();
       return;
     }
+
+    if (this.isNativeFullscreen()) {
+      const fsEl = this.getFullscreenTileElement();
+      if (fsEl && slot.contains(fsEl) && fsEl.classList.contains('call-tile')) {
+        const fsId = fsEl.getAttribute('data-tile-id') || '';
+        const entry = videoEntries.find((v) => v.id === fsId);
+        if (entry) {
+          const vid = fsEl.querySelector('video') as HTMLVideoElement | null;
+          if (vid && vid.srcObject !== entry.stream) {
+            vid.srcObject = entry.stream;
+            void vid.play().catch(() => {});
+          }
+          this.syncControlsInPlace(slot, state);
+          this.syncChipsInPlace(slot, state);
+          this.syncTileLabelsInPlace(slot, videoEntries);
+          this.syncFullscreenButtons(slot);
+          this.resumeAllMedia();
+          this.pendingFullscreenRerender = true;
+          return;
+        }
+        const doc = document as any;
+        if (document.fullscreenElement) {
+          void document.exitFullscreen().catch(() => {});
+        } else if (doc.webkitFullscreenElement && typeof doc.webkitExitFullscreen === 'function') {
+          doc.webkitExitFullscreen();
+        }
+        this.clearFullscreenHud();
+        this.pendingFullscreenRerender = false;
+      }
+    }
+
     this.lastRenderKey = renderKey;
+    this.pendingFullscreenRerender = false;
+    this.clearPinClickTimer();
+    this.clearFullscreenHud();
 
     const elapsedStr =
       this.callStartedAt !== null
@@ -863,7 +984,6 @@ export class CallDockController {
     const isTheater = Boolean(focusedEntry);
     const showStage = hasAnyVideo && !this.stageCollapsed && !isTheater;
     const isFs = this.isNativeFullscreen();
-    const fsLabel = isFs ? 'Exit fullscreen' : 'Fullscreen';
 
     const speakerMuted = this.isAudioOutputMuted();
     const volPct = this.getVolumePercent();
@@ -872,7 +992,8 @@ export class CallDockController {
     const camActive = localVideoEnabled && !isScreenShare;
     const camLabel = camActive ? 'Turn camera off' : 'Turn camera on';
     const screenLabel = isScreenShare ? 'Stop sharing' : 'Share screen';
-    const collapseLabel = this.stageCollapsed ? 'Show video' : 'Hide video';
+    const showEye = this.stageCollapsed && !isTheater;
+    const collapseLabel = showEye ? 'Show video' : 'Hide video';
 
     let stageHtml = '';
     if (isTheater && focusedEntry) {
@@ -914,6 +1035,7 @@ export class CallDockController {
               const cls = [
                 v.isSelf ? 'self' : '',
                 v.isScreenShare ? 'screen-tile' : '',
+                !isTheater && videoEntries.length > 1 ? 'clickable' : '',
                 videoEntries.length === 1 ? 'single-tile' : this.pinnedPeerId === v.id ? 'pinned' : '',
               ]
                 .filter(Boolean)
@@ -996,14 +1118,9 @@ export class CallDockController {
                 : ''
             }
             ${
-              isTheater
-                ? `
-              <button type="button" class="call-ctrl-btn" id="btn-call-fullscreen" title="${fsLabel}" aria-label="${fsLabel}">${isFs ? iconMinimize(16) : iconMaximize(16)}</button>
-              <button type="button" class="call-ctrl-btn" id="btn-call-exit-theater" title="Exit theater mode" aria-label="Exit theater mode">${iconClose(16)}</button>
-            `
-                : hasAnyVideo
-                ? `<button type="button" class="call-ctrl-btn" id="btn-call-collapse" title="${collapseLabel}" aria-label="${collapseLabel}" aria-pressed="${this.stageCollapsed}">${
-                    this.stageCollapsed ? iconEye(16) : iconEyeOff(16)
+              hasAnyVideo
+                ? `<button type="button" class="call-ctrl-btn" id="btn-call-collapse" title="${collapseLabel}" aria-label="${collapseLabel}" aria-pressed="${showEye}">${
+                    showEye ? iconEye(16) : iconEyeOff(16)
                   }</button>`
                 : ''
             }
@@ -1094,33 +1211,48 @@ export class CallDockController {
       });
     });
 
-    if (!isTheater) {
-      slot.querySelectorAll('[data-tile-id]').forEach((tile) => {
-        tile.addEventListener('click', (e) => {
-          if (this.isNativeFullscreen()) return;
-          if ((e.target as HTMLElement | null)?.closest('.tile-tool-btn')) {
-            return;
-          }
-          if (videoEntries.length <= 1) return;
-          const pid = tile.getAttribute('data-tile-id') || '';
+    slot.querySelectorAll('[data-tile-id]').forEach((tile) => {
+      tile.addEventListener('click', (e) => {
+        if (this.isNativeFullscreen()) return;
+        if ((e.target as HTMLElement | null)?.closest('.tile-tool-btn')) {
+          return;
+        }
+        if (isTheater || videoEntries.length <= 1) return;
+        const pid = tile.getAttribute('data-tile-id') || '';
+        this.clearPinClickTimer();
+        this.pinClickTimer = window.setTimeout(() => {
+          this.pinClickTimer = null;
           this.pinnedPeerId = this.pinnedPeerId === pid ? null : pid;
           this.lastRenderKey = '';
           this.render(container, state, callbacks);
-        });
-        tile.addEventListener('dblclick', (e) => {
-          if (this.isNativeFullscreen()) return;
-          if ((e.target as HTMLElement | null)?.closest('.tile-tool-btn')) {
-            return;
-          }
-          const pid = tile.getAttribute('data-tile-id') || '';
-          if (!pid || (pid === 'self' && isScreenShare)) return;
-          this.resumeAllMedia();
-          this.theaterPeerId = pid;
-          this.lastRenderKey = '';
-          this.render(container, state, callbacks);
-        });
+        }, 220);
       });
-    }
+      tile.addEventListener('dblclick', (e) => {
+        this.clearPinClickTimer();
+        if ((e.target as HTMLElement | null)?.closest('.tile-tool-btn')) {
+          return;
+        }
+        if (this.isNativeFullscreen()) {
+          this.resumeAllMedia();
+          this.toggleNativeFullscreen(
+            tile as HTMLElement,
+            tile.querySelector('video') as HTMLVideoElement | null
+          );
+          return;
+        }
+        if (isTheater) {
+          this.resumeAllMedia();
+          this.exitTheaterIfActive();
+          return;
+        }
+        const pid = tile.getAttribute('data-tile-id') || '';
+        if (!pid || (pid === 'self' && isScreenShare)) return;
+        this.resumeAllMedia();
+        this.theaterPeerId = pid;
+        this.lastRenderKey = '';
+        this.render(container, state, callbacks);
+      });
+    });
 
     slot.querySelector('#btn-call-mute')?.addEventListener('click', () => {
       this.resumeAllMedia();
@@ -1149,20 +1281,15 @@ export class CallDockController {
       this.stageCollapsed = false;
       callbacks.onToggleScreenShare();
     });
-    slot.querySelector('#btn-call-fullscreen')?.addEventListener('click', () => {
-      this.resumeAllMedia();
-      const tileEl = slot.querySelector('.call-theater-main .call-tile') as HTMLElement | null;
-      const vidEl = tileEl?.querySelector('video') as HTMLVideoElement | null;
-      this.toggleNativeFullscreen(tileEl, vidEl);
-    });
-    slot.querySelector('#btn-call-exit-theater')?.addEventListener('click', () => {
-      this.resumeAllMedia();
-      this.exitTheaterIfActive();
-    });
     slot.querySelector('#btn-call-collapse')?.addEventListener('click', () => {
       this.resumeAllMedia();
-      this.theaterPeerId = null;
-      this.stageCollapsed = !this.stageCollapsed;
+      if (this.theaterPeerId !== null) {
+        this.theaterPeerId = null;
+        this.stageCollapsed = true;
+      } else {
+        this.stageCollapsed = !this.stageCollapsed;
+      }
+      this.lastRenderKey = '';
       this.render(container, state, callbacks);
     });
     slot.querySelector('#btn-call-leave')?.addEventListener('click', () => callbacks.onLeaveCall());

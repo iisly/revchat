@@ -193,6 +193,13 @@ export function iconExpand(size = 16): string {
   );
 }
 
+export function iconShrink(size = 16): string {
+  return svg(
+    size,
+    '<polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/>'
+  );
+}
+
 export function iconArrowLeft(size = 16): string {
   return svg(size, '<line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/>');
 }

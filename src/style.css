@@ -2163,6 +2163,10 @@ button.danger:hover {
   align-items: center;
   justify-content: center;
   overflow: hidden;
+  cursor: default;
+}
+
+.call-tile.clickable {
   cursor: pointer;
 }
 
@@ -2200,16 +2204,14 @@ button.danger:hover {
   gap: 4px;
   z-index: 2;
   opacity: 0;
+  pointer-events: none;
   transition: opacity 0.14s ease;
 }
 
-.call-tile:hover .call-tile-tools,
-.call-tile:focus-within .call-tile-tools {
+.call-tile:not(:fullscreen):hover .call-tile-tools,
+.call-tile:not(:fullscreen):focus-within .call-tile-tools {
   opacity: 1;
-}
-
-.call-dock.theater .call-tile:not(:fullscreen) .call-tile-tools {
-  display: none;
+  pointer-events: auto;
 }
 
 .call-tile:fullscreen [data-focus-tile] {
@@ -2282,6 +2284,10 @@ button.danger:hover {
   border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: var(--radius-sm);
   overflow: hidden;
+  cursor: default;
+}
+
+.call-tile.clickable {
   cursor: pointer;
 }
 
@@ -2310,6 +2316,41 @@ button.danger:hover {
   border: none;
   border-radius: 0;
   background: #000000;
+}
+
+.call-tile:fullscreen .call-tile-tools,
+.call-tile:-webkit-full-screen .call-tile-tools {
+  top: 12px;
+  right: 12px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+
+.call-tile:fullscreen .call-tile-label,
+.call-tile:-webkit-full-screen .call-tile-label {
+  bottom: 12px;
+  left: 12px;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.call-tile:fullscreen.fs-hud-visible .call-tile-tools,
+.call-tile:-webkit-full-screen.fs-hud-visible .call-tile-tools,
+.call-tile:fullscreen .call-tile-tools:hover,
+.call-tile:-webkit-full-screen .call-tile-tools:hover {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.call-tile:fullscreen.fs-hud-visible .call-tile-label,
+.call-tile:-webkit-full-screen.fs-hud-visible .call-tile-label {
+  opacity: 1;
+}
+
+.call-tile:fullscreen:not(.fs-hud-visible),
+.call-tile:-webkit-full-screen:not(.fs-hud-visible) {
+  cursor: none;
 }
 
 .call-tile-label {
@@ -2654,8 +2695,9 @@ button.danger:hover {
     min-height: 30px;
   }
 
-  .call-tile-tools {
+  .call-tile:not(:fullscreen) .call-tile-tools {
     opacity: 1;
+    pointer-events: auto;
   }
 }
 
