@@ -1352,7 +1352,7 @@ export class P2PEngine {
       let disp: MediaStream;
       try {
         disp = await navigator.mediaDevices.getDisplayMedia({
-          video: { width: { max: 1920 }, height: { max: 1080 }, frameRate: { ideal: 24, max: 30 } },
+          video: { width: { max: 1920 }, height: { max: 1080 }, frameRate: { ideal: 30, max: 30 } },
           audio: true,
         });
       } catch (err: any) {
