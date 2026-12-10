@@ -1038,7 +1038,7 @@ class RevChatApp {
             </div>
             <div class="field-row">
               <input type="text" id="input-room" value="${escapeAttr(this.roomId)}" maxlength="32" placeholder="Room Code" />
-              <button type="button" class="primary" id="btn-join-room">JOIN</button>
+              <button type="button" id="btn-join-room">JOIN</button>
             </div>
           </div>
 
@@ -1081,7 +1081,7 @@ class RevChatApp {
               <span class="badge ${this.peers.length > 0 ? 'ok' : ''}" id="topbar-peer-badge">${this.peers.length + 1} online</span>
             </div>
             <div class="topbar-actions">
-              <button type="button" class="small primary icon-btn" id="btn-topbar-invite" title="Invite to room" aria-label="Invite to room">${iconShare(18)}</button>
+              <button type="button" class="small icon-btn" id="btn-topbar-invite" title="Invite to room" aria-label="Invite to room">${iconShare(18)}</button>
               <button
                 type="button"
                 class="small icon-btn ${this.profile.soundMuted ? 'muted' : ''}"
