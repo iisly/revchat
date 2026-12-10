@@ -298,13 +298,12 @@ export function renderSingleMessageHtml(
       }
       ${
         actionButtons
-          ? `<div class="msg-toolbar">${grouped ? `<span class="msg-time">${timeStr}</span>` : ''}${actionButtons}</div>`
+          ? `<div class="msg-toolbar">${grouped ? `<span class="msg-time">${timeStr}</span>` : ''}${actionButtons}<div class="reaction-picker-slot" data-react-slot="${escapeAttr(m.id)}"></div></div>`
           : ''
       }
       ${bodyContent}
       ${statusHtml ? `<div class="msg-status">${statusHtml}</div>` : ''}
       ${!m.deleted ? renderReactionsHtml(m, ctx.myPeerId) : ''}
-      <div class="reaction-picker-slot" data-react-slot="${escapeAttr(m.id)}"></div>
     </div>
   `;
 }

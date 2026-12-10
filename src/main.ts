@@ -277,6 +277,7 @@ class RevChatApp {
         if (openPickers.length > 0 || openToolbars.length > 0) {
           openPickers.forEach((slot) => {
             slot.innerHTML = '';
+            slot.classList.remove('picker-below');
           });
           openToolbars.forEach((row) => row.classList.remove('toolbar-open'));
           return;
@@ -297,6 +298,10 @@ class RevChatApp {
       if (!target) return;
 
       if (!target.closest('.msg-row')) {
+        this.root.querySelectorAll('.reaction-picker-slot:not(:empty)').forEach((s) => {
+          s.innerHTML = '';
+          s.classList.remove('picker-below');
+        });
         this.root.querySelectorAll('.msg-row.toolbar-open').forEach((row) => {
           row.classList.remove('toolbar-open');
         });
@@ -1962,9 +1967,14 @@ class RevChatApp {
       if (!targetEl) return;
 
       if (!targetEl.closest('.reaction-picker') && !targetEl.closest('[data-react-open]')) {
-        stream.querySelectorAll('.reaction-picker-slot:not(:empty)').forEach((s) => {
-          s.innerHTML = '';
-        });
+        const openSlots = stream.querySelectorAll('.reaction-picker-slot:not(:empty)');
+        if (openSlots.length > 0) {
+          openSlots.forEach((s) => {
+            s.innerHTML = '';
+            s.classList.remove('picker-below');
+          });
+          clearOpenToolbars();
+        }
       }
 
       const spoilerEl = targetEl.closest('.msg-spoiler') as HTMLElement | null;
@@ -2023,12 +2033,20 @@ class RevChatApp {
       const reactOpenBtn = targetEl.closest('[data-react-open]');
       if (reactOpenBtn) {
         const id = reactOpenBtn.getAttribute('data-react-open') || '';
-        const slot = stream.querySelector(`[data-react-slot="${id}"]`);
+        const slot = stream.querySelector(`[data-react-slot="${id}"]`) as HTMLElement | null;
         const wasOpen = Boolean(slot && slot.innerHTML !== '');
         stream.querySelectorAll('.reaction-picker-slot:not(:empty)').forEach((s) => {
           s.innerHTML = '';
+          s.classList.remove('picker-below');
         });
+        clearOpenToolbars();
         if (slot && !wasOpen) {
+          const row = reactOpenBtn.closest('.msg-row') as HTMLElement | null;
+          row?.classList.add('toolbar-open');
+          const anchor = (row?.querySelector('.msg-toolbar') || row || reactOpenBtn) as HTMLElement;
+          const anchorRect = anchor.getBoundingClientRect();
+          const streamRect = stream.getBoundingClientRect();
+          slot.classList.toggle('picker-below', anchorRect.top - streamRect.top < 52);
           slot.innerHTML = renderReactionPickerHtml(id);
         }
         return;
@@ -2041,7 +2059,10 @@ class RevChatApp {
         const emoji = reactBtn.getAttribute('data-react-emoji') || '';
         if (id && emoji) {
           const slot = stream.querySelector(`[data-react-slot="${id}"]`);
-          if (slot) slot.innerHTML = '';
+          if (slot) {
+            slot.innerHTML = '';
+            slot.classList.remove('picker-below');
+          }
           this.applyReactionLocally(id, emoji, this.engine.getMyPeerId());
           this.engine.sendReaction(id, emoji);
         }

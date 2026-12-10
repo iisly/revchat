@@ -653,6 +653,7 @@ button.icon-btn.muted {
 
 .msg-row:hover,
 .msg-row.toolbar-open {
+  z-index: 4;
   background: var(--bg-hover);
   border-color: var(--border);
 }
@@ -1288,7 +1289,7 @@ button.danger:hover {
 .msg-toolbar {
   display: none;
   position: absolute;
-  top: -14px;
+  bottom: -14px;
   right: 8px;
   z-index: 3;
   align-items: center;
@@ -1302,8 +1303,8 @@ button.danger:hover {
   box-shadow: var(--shadow-sm);
 }
 
-.msg-row:first-child .msg-toolbar {
-  top: 4px;
+.msg-row:last-child .msg-toolbar {
+  bottom: 4px;
 }
 
 .msg-toolbar .msg-time {
@@ -1322,6 +1323,12 @@ button.danger:hover {
   font-family: var(--font-mono);
   font-size: 0.78em;
   line-height: 1;
+  transition: opacity 0.12s ease;
+}
+
+.msg-row.toolbar-open .msg-status {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .msg-row.self .msg-body {
@@ -1698,14 +1705,30 @@ button.danger:hover {
   background: var(--accent-bg);
 }
 
+.reaction-picker-slot {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 4px);
+  z-index: 5;
+}
+
+.reaction-picker-slot:empty {
+  display: none;
+}
+
+.reaction-picker-slot.picker-below {
+  top: calc(100% + 4px);
+  bottom: auto;
+}
+
 .reaction-picker {
   display: inline-flex;
   gap: 4px;
   padding: 4px 6px;
-  margin-top: 4px;
   background: var(--bg-alt);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-sm);
 }
 
 .reaction-opt {
@@ -2681,11 +2704,17 @@ button.danger:hover {
   .msg-row:focus-within .msg-toolbar {
     display: inline-flex;
   }
+
+  .msg-row:hover .msg-status,
+  .msg-row:focus-within .msg-status {
+    opacity: 0;
+    pointer-events: none;
+  }
 }
 
 @media (hover: none) {
-  .msg-toolbar {
-    top: -18px;
+  .msg-row:not(:last-child) .msg-toolbar {
+    bottom: -18px;
   }
 
   .msg-actions .msg-action-link {
