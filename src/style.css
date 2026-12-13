@@ -2768,7 +2768,8 @@ button.danger:hover {
   }
 
   input[type='text'],
-  input[type='search'] {
+  input[type='search'],
+  .peer-item {
     font-size: var(--text-lg);
   }
 
